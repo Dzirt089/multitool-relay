@@ -19,12 +19,12 @@ CREDENTIAL_REF = "MULTITOOL_RELAY_KEY"
 RELAY_BASE_URL = "http://127.0.0.1:37923/v1"
 DEFAULT_PROFILE = "desktop"
 
+# Only the model verified against the current MultiTool Desktop catalog.
+# The relay API may expose other IDs, but DSH should not offer a model that
+# the installed MultiTool build cannot complete (e.g. GigaChat provider 404).
 # (id, display name, context window, max output tokens)
 MODELS = (
     ("deepseek-v4.1-flash", "MultiTool DeepSeek V4.1 Flash", 512000, 8192),
-    ("deepseek-v4-flash", "MultiTool DeepSeek V4 Flash", 65536, 8192),
-    ("gigachat-4", "MultiTool GigaChat 4", 65536, 8192),
-    ("gigachat-4-moa", "MultiTool GigaChat 4 MoA", 65536, 8192),
 )
 
 _PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -367,6 +367,35 @@ def remove_provider(text: str) -> str:
                             # anything; remove it so uninstall restores a clean file.
                             if not any(re.match(r'^\s*config\s*:', line) for line in lines[b_start + 1:b_end]):
                                 del lines[b_start:b_end]
+    return _render(lines, eol, trailing)
+
+
+def upsert_default_model(text: str) -> str:
+    """Keep a MultiTool Relay default model on an ID known to this installer."""
+    lines, eol, trailing = _decode_parts(text)
+    block = _find_block(lines, "agent-default-model")
+    if not block:
+        return text
+    start, end = block
+    provider = None
+    provider_line = None
+    model_line = None
+    for index in range(start + 1, end):
+        provider_match = re.match(r'^\s*provider:\s*(.*?)\s*$', lines[index])
+        if provider_match and provider_line is None:
+            provider_line = index
+            provider = _unquote(provider_match.group(1))
+        model_match = re.match(r'^\s*model:\s*(.*?)\s*$', lines[index])
+        if model_match and model_line is None:
+            model_line = index
+    if provider != PROVIDER_ID or model_line is None:
+        return text
+    current = _unquote(re.match(r'^\s*model:\s*(.*?)\s*$', lines[model_line]).group(1))
+    known = {item[0] for item in MODELS}
+    if current in known:
+        return text
+    indent = " " * _indent(lines[model_line])
+    lines[model_line] = f"{indent}model: {MODELS[0][0]}"
     return _render(lines, eol, trailing)
 
 

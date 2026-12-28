@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-beta.19
+
+- Expose only the verified `deepseek-v4.1-flash` model in DeepSeek Harness. In the current MultiTool Desktop build `deepseek-v4-flash` and `gigachat-4` are absent from the catalog, and GigaChat 4 MoA fails upstream with 404 from the GigaChat provider, which produced a generic Relay 502 error in DSH.
+- Existing DSH profiles are updated idempotently; other providers and credentials remain untouched.
+
 ## 0.1.0-beta.18
 
 - Add DeepSeek Harness (DSH) support: source installer target `DSH`, provider `multitool-relay` in the `desktop` profile, credential reference `MULTITOOL_RELAY_KEY`, and `-DSH -Doctor` diagnostics.

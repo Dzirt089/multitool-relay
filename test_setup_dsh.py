@@ -70,8 +70,9 @@ def test_patch_upsert_preserves_existing_provider():
     assert 'baseURL: https://api.provod.ai/v1' in once
     assert '# user patch layer' in once
     assert once.count('multitool-relay:') == 1
-    for model_id in ('deepseek-v4.1-flash', 'deepseek-v4-flash', 'gigachat-4', 'gigachat-4-moa'):
-        assert f'- id: {model_id}' in once
+    assert '- id: deepseek-v4.1-flash' in once
+    assert '- id: deepseek-v4-flash' not in once
+    assert 'gigachat-4' not in once
     assert 'baseURL: http://127.0.0.1:37923/v1' in once
     assert 'apiKeyEnv: MULTITOOL_RELAY_KEY' in once
     assert 'reasoningEfforts: false' in once
@@ -122,6 +123,32 @@ def test_patch_handles_empty_providers_and_removal_keeps_other_provider():
     assert '- id: subagent' in removed
     assert removed.count('- id: llm-pi-ai') == 1
     print('PASS empty providers and partial removal')
+
+
+def test_default_model_is_repaired_for_broken_relay_model():
+    text = EXISTING_PATCH.replace(
+        '    provider: provod\n    model: deepseek-v4.1-flash-1214\n    reasoningEffort: max\n',
+        '    provider: multitool-relay\n    model: gigachat-4-moa\n',
+    ) if 'agent-default-model' in EXISTING_PATCH else ''
+    # EXISTING_PATCH has agent-default-model; construct a focused fixture.
+    text = """- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: multitool-relay
+    model: gigachat-4-moa
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers: {}
+"""
+    fixed = setup_dsh.upsert_default_model(setup_dsh.upsert_provider(text))
+    assert 'model: deepseek-v4.1-flash' in fixed
+    assert 'gigachat-4-moa' not in fixed
+    assert setup_dsh.provider_present(fixed)
+    # A different provider's default must not be touched.
+    other = text.replace('provider: multitool-relay', 'provider: provod')
+    assert setup_dsh.upsert_default_model(other) == other
+    print('PASS default model is repaired when it pointed at an unavailable relay model')
 
 
 def test_credentials_upsert_and_remove():
@@ -224,5 +251,6 @@ if __name__ == '__main__':
     test_patch_upsert_preserves_existing_provider()
     test_patch_creates_block_and_removes_cleanly()
     test_patch_handles_empty_providers_and_removal_keeps_other_provider()
+    test_default_model_is_repaired_for_broken_relay_model()
     test_credentials_upsert_and_remove()
     test_installer_dsh_target_and_uninstall()

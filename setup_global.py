@@ -173,7 +173,7 @@ def doctor_dsh(live=False):
     except (urllib.error.HTTPError,OSError,ValueError):
         pass
     suffix=f" (worker: {stage})" if isinstance(stage,str) and stage else ""
-    print(f"DeepSeek Harness and bridge catalogs agree: four models configured{suffix}. This does not test individual replies.")
+    print(f"DeepSeek Harness and bridge catalogs agree: {len(setup_dsh.MODELS)} verified model(s) configured{suffix}. This does not test individual replies.")
     if not live:return
     try:
         reply=call("/v1/chat/completions",{"model":"deepseek-v4.1-flash","tool_choice":"none","messages":[{"role":"user","content":"Reply with only the number 899."}]})
@@ -560,7 +560,7 @@ def main():
             patch_text=patch_raw.decode("utf-8-sig") if patch_raw is not None else ""
             creds_text=creds_raw.decode("utf-8-sig") if creds_raw is not None else ""
             local_key=(root/"local.key").read_text().strip()
-            patch_new=setup_dsh.upsert_provider(patch_text)
+            patch_new=setup_dsh.upsert_default_model(setup_dsh.upsert_provider(patch_text))
             creds_new=setup_dsh.upsert_credential(creds_text,local_key)
             writes["dsh_patch"]=patch_new.encode("utf-8") if patch_new else None
             writes["dsh_creds"]=creds_new.encode("utf-8") if creds_new else None

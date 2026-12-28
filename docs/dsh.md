@@ -81,14 +81,20 @@ OpenCode и T3 Code для этого режима **не нужны**.
 
 ## Что настраивается
 
+> В профиль DSH добавляется только проверенная модель **DeepSeek V4.1 Flash**.
+> Relay API по-прежнему знает четыре id, но в текущей версии MultiTool Desktop
+> `deepseek-v4-flash` и `gigachat-4` отсутствуют в каталоге, а провайдер
+> GigaChat 4 MoA возвращает 404 от `gigachat.sberdevices.ru`. Поэтому в DSH
+> остальные модели не предлагаются, чтобы не приводить к ошибке запроса.
+
 | Поле | Значение |
 |---|---|
 | Provider id | `multitool-relay` |
 | API | OpenAI Chat Completions (`openai-completions`) |
 | Base URL | `http://127.0.0.1:37923/v1` |
 | Credential ref | `MULTITOOL_RELAY_KEY` |
-| Модели | `deepseek-v4.1-flash`, `deepseek-v4-flash`, `gigachat-4`, `gigachat-4-moa` |
-| Контекст | 512000 у `deepseek-v4.1-flash`, 65536 у остальных |
+| Модель DSH | `deepseek-v4.1-flash` (проверена с текущим MultiTool Desktop) |
+| Контекст | 512000 токенов |
 | Максимум ответа | 8192 токена |
 
 ## Проверка
