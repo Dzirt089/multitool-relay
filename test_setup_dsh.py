@@ -74,6 +74,7 @@ def test_patch_upsert_preserves_existing_provider():
     assert '- id: deepseek-v4-flash' not in once
     assert 'gigachat-4' not in once
     assert 'baseURL: http://127.0.0.1:37923/v1' in once
+    assert 'X-MultiTool-Variant: max' in once
     assert 'apiKeyEnv: MULTITOOL_RELAY_KEY' in once
     assert 'reasoningEfforts: false' in once
     assert 'contextWindow: 512000' in once

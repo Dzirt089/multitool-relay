@@ -194,6 +194,8 @@ def _provider_lines(indent: int, base_url: str):
         f"{field}apiKeyEnv: {CREDENTIAL_REF}",
         f"{field}api: openai-completions",
         f"{field}baseURL: {base_url}",
+        f"{field}headers:",
+        f"{field}  X-MultiTool-Variant: max",
         f"{field}models:",
     ]
     for model_id, name, context, max_tokens in MODELS:

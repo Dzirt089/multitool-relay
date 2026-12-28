@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-beta.20
+
+- Set the MultiTool Relay DSH provider to maximum reasoning effort with the static header `X-MultiTool-Variant: max` for `deepseek-v4.1-flash`.
+- Verified the live DSH request end-to-end: Relay history records `variant=max`, and the OpenCode session confirms `requested=max, accepted=max`.
+
 ## 0.1.0-beta.19
 
 - Expose only the verified `deepseek-v4.1-flash` model in DeepSeek Harness. In the current MultiTool Desktop build `deepseek-v4-flash` and `gigachat-4` are absent from the catalog, and GigaChat 4 MoA fails upstream with 404 from the GigaChat provider, which produced a generic Relay 502 error in DSH.
