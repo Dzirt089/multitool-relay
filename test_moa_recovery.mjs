@@ -8,7 +8,8 @@ const valid=broken+"}";
 for(const x of [
  {name:"complete once",answers:[valid],count:1,call:true},
  {name:"same session retry once",answers:[broken,valid],count:2,call:true},
- {name:"truncated a second time",answers:[broken,broken],count:2,error:"upstream_incomplete_tool_request"},
+ {name:"truncated a second time is repaired",answers:[broken,broken],count:2,call:true},
+ {name:"single-bar GCML calls envelope",answers:['<｜GCML｜ calls>\n<｜GCML｜ invoke name="shell">\n<｜GCML｜ parameter name="command" string="true">python -B qa_doctor.py</｜GCML｜ parameter>\n</｜GCML｜ invoke>\n</｜GCML｜ calls>'],count:1,call:true},
  {name:"retry cannot approve unlisted tool",answers:[broken,valid.replace('"shell"','"unknown"')],count:2,error:"native_invalid_tool_call"},
  {name:"retry cannot approve array arguments",answers:[broken,'{"call":{"name":"shell","arguments":[]}}'],count:2,error:"native_invalid_tool_call"},
  {name:"truncated call key",answers:['{"cal',valid],count:2,call:true},

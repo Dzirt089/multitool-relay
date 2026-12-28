@@ -92,10 +92,10 @@ export function decodeCallGroup(obj,tools,parallel){
 export function decodeDeepSeekCall(text,tools){
   return decodeNativeToolCall(text,tools,"DSML");
 }
-export function decodeNativeToolCall(text, tools, dialect, parallel=false, alternate=false) {
+export function decodeNativeToolCall(text, tools, dialect, parallel=false, alternate=false, tokenOverride=null) {
   if(dialect!=="DSML"&&dialect!=="GCML")throw new Error("native_unknown_tool_dialect");
   if(text.length>65536) throw new Error("native_tool_call_too_large");
-  const token=alternate?"｜｜DSML｜｜":"｜"+dialect+"｜";
+  const token=tokenOverride??(alternate?"｜｜DSML｜｜":"｜"+dialect+"｜");
   const tag=alternate?"calls":"tool_calls";
   const outer=text.match(new RegExp(String.raw`^<${token}\s*${tag}>([\s\S]*?)<\/${token}\s*${tag}>$`,"u"));
   if(!outer)throw new Error("native_invalid_tool_call");
@@ -146,13 +146,36 @@ function finalAnswer(text) {
   return {answer:text};
 }
 
+function closeJSONEnvelope(text){
+  const stack=[];let quoted=false,escaped=false;
+  for(const ch of text){
+    if(quoted){
+      if(escaped)escaped=false;
+      else if(ch==="\\")escaped=true;
+      else if(ch==='"')quoted=false;
+      continue;
+    }
+    if(ch==='"'){quoted=true;continue;}
+    if(ch==="{"||ch==="[")stack.push(ch);
+    else if(ch==="}"||ch==="]"){
+      const open=stack.pop();
+      if((ch==="}"&&open!=="{")||(ch==="]"&&open!=="["))return null;
+    }
+  }
+  if(quoted||escaped||stack.length===0||stack.length>2)return null;
+  return text+stack.reverse().map(c=>c==="{"?"}":"]").join("");
+}
+
 function decodeToolReply(text, tools, dialect, requireEnvelope=false, parallel=false, allowAlternate=false) {
   const input=text.trim();
   if(input.startsWith(answerPrefix)&&input.slice(answerPrefix.length).trim()) {
     return finalAnswer(input.slice(answerPrefix.length).trim());
   }
-  if(allowAlternate&&/^<｜｜DSML｜｜\s*calls>/u.test(input)&&/<\/｜｜DSML｜｜\s*calls>$/u.test(input)){
-    return decodeNativeToolCall(input,tools,"DSML",parallel,true);
+  if(allowAlternate){
+    for(const token of [`｜｜${dialect}｜｜`,`｜${dialect}｜`]){
+      if(new RegExp(String.raw`^<${token}\s*calls>[\s\S]*<\/${token}\s*calls>$`,"u").test(input))
+        return decodeNativeToolCall(input,tools,dialect,parallel,true,token);
+    }
   }
   if(input.startsWith(nativeToolPrefix(dialect))){
     if(!new RegExp(String.raw`<\/｜${dialect}｜\s*tool_calls>$`,"u").test(input))
@@ -167,10 +190,15 @@ function decodeToolReply(text, tools, dialect, requireEnvelope=false, parallel=f
   if(!fenced&&!wrapped&&opener.test(input)&&looksLikeCall)throw new Error("upstream_incomplete_tool_request");
   if(underlying.startsWith("{")){
     let obj;
-    try {obj=JSON.parse(fenced??wrapped??input);}
+    const raw=fenced??wrapped??input;
+    try {obj=JSON.parse(raw);}
     catch {
-      if(looksLikeCall||requireEnvelope){
-        const hint=/\\(?![\\"\/bfnrtu])/.test(fenced??wrapped??input)
+      if(requireEnvelope&&(dialect==="DSML"||dialect==="GCML")){
+        const repaired=closeJSONEnvelope(raw);
+        if(repaired)try {obj=JSON.parse(repaired);}catch {}
+      }
+      if(obj===undefined&&(looksLikeCall||requireEnvelope)){
+        const hint=/\\(?![\\"\/bfnrtu])/.test(raw)
           ?"Invalid JSON syntax: escape backslashes as \\\\ inside JSON strings (for example in Windows file paths)."
           :undefined;
         throw failWithDetail("upstream_incomplete_tool_request",hint);
@@ -327,7 +355,7 @@ export async function run(ctx,dir,job,matches,mark,watch=()=>()=>{},emit=async()
   const text=visibleText(data);
   if(!text)throw new Error("no_text_returned");
   const isDeepSeek=dialect==="DSML";
-  const allowAlternate=job.model==="deepseek-v4.1-flash";
+  const allowAlternate=job.model==="deepseek-v4.1-flash"||job.model==="gigachat-4-moa";
   if(!tools.length){
     if(isDeepSeek)captureUsage(data?.info?.tokens);
     return text;

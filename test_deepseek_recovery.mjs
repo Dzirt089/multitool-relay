@@ -19,6 +19,7 @@ for (const fixture of [
   {name:"embedded DSML", first:'I will use it. <｜DSML｜tool_calls><｜DSML｜invoke name="test_tool"></｜DSML｜invoke></｜DSML｜tool_calls>', retry:fresh},
   {name:"noncanonical DSML browser request needs retry", first:'<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="execute">\n<｜｜DSML｜｜ parameter name="code" string="true">return 1;</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>', retry:fresh},
   {name:"truncated JSON", first:original.slice(0,-1), retry:fresh, stream:false},
+  {name:"retry JSON missing closing brace", first:`Try this. ${original}`, retry:fresh.slice(0,-1), expectedCall:true},
   {name:"second mixed response", first:`Try this. ${original}`, retry:`Try again. ${original}`, error:"upstream_incomplete_tool_request"},
   {name:"second prose response", first:`Try this. ${original}`, retry:"Still working on it.", error:"upstream_incomplete_tool_request"},
   {name:"unlisted tool on retry", first:`Try this. ${original}`, retry:fresh.replace("test_tool","unknown"), error:"native_invalid_tool_call"},
@@ -96,6 +97,13 @@ assert.deepEqual(await runAlternate(),{call:{name:"execute",arguments:Object.ass
 alternateReplies=[`Surrounding prose. ${alternate}`,alternate.replace('name="execute"','name="unlisted"')];
 await assert.rejects(runAlternate,/native_invalid_tool_call/);
 console.log("PASS DeepSeek V4.1 accepts only the complete alternate envelope with an advertised tool");
+
+const singleBar='<｜DSML｜ calls>\n<｜DSML｜ invoke name="execute">\n<｜DSML｜ parameter name="code" string="true">return 1;</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>';
+alternateReplies=[singleBar];
+assert.deepEqual(await runAlternate(),{call:{name:"execute",arguments:Object.assign(Object.create(null),{code:"return 1;"})}});
+alternateReplies=[`Surrounding prose. ${singleBar}`,singleBar.replace('name="execute"','name="unlisted"')];
+await assert.rejects(runAlternate,/native_invalid_tool_call/);
+console.log("PASS DeepSeek V4.1 accepts single-bar DSML calls envelope with an advertised tool");
 
 const group = {calls:[JSON.parse(original).call,JSON.parse(fresh).call]};
 const ctx = {client:{session:{
