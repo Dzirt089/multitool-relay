@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="description" content="Как подключить модели MultiTool к OpenCode и T3 Code, проверить первый ответ и пользоваться виджетом Relay в Windows.">
+<meta name="description" content="Как подключить модели MultiTool к OpenCode, T3 Code и DeepSeek Harness, проверить первый ответ и пользоваться виджетом Relay в Windows.">
 <title>MultiTool Relay · Руководство для Windows</title>
 <style>
 :root{--bg:#0a0c10;--surface:#11151b;--line:#2b3039;--ink:#f5f6f8;--soft:#b5bdc9;--accent:#8dd5b5;--mint:#8dd5b5;--measure:1184px}
@@ -166,7 +166,7 @@ nav a{color:var(--accent)}
     <div class="intro">
       <p class="eyebrow">Руководство · Windows 10 и 11 x64</p>
       <h1>MultiTool <span>Relay</span></h1>
-      <p class="lead">Используйте модели и лимиты MultiTool в OpenCode и T3 Code. Проекты, файлы и терминал остаются в привычном приложении.</p>
+      <p class="lead">Используйте модели и лимиты MultiTool в OpenCode, T3 Code и DeepSeek Harness. Проекты, файлы и терминал остаются в привычном приложении.</p>
       <div class="buttons"><a class="cta" href="#installation">Как установить</a><a href="#widget">Посмотреть виджет</a></div>
     </div>
   </div>
@@ -175,17 +175,17 @@ nav a{color:var(--accent)}
     <h2 id="install-title">Установка на Windows</h2>
     <div class="grid install">
       <ol class="steps">
-        <li><h3>Подготовьте приложения</h3>Установите MultiTool Desktop и хотя бы одно приложение: OpenCode 2 или T3 Code. Сохраните работу и полностью закройте все три программы, в том числе в трее возле часов.</li>
+        <li><h3>Подготовьте приложения</h3>Установите MultiTool Desktop и хотя бы одно приложение: OpenCode 2, T3 Code или DeepSeek Harness. DeepSeek Harness один раз запустите, чтобы появился профиль <code>desktop</code>. Сохраните работу и полностью закройте все программы, в том числе в трее возле часов.</li>
         <li><h3>Запустите установщик</h3>Дважды щёлкните по <code>MultiTool-Relay-Setup.exe</code>. Мастер установит Relay только в ваш профиль Windows. Python уже внутри.</li>
-        <li><h3>Выберите, где работать</h3>На экране «Куда подключить модели?» отметьте <strong>OpenCode</strong>, <strong>T3 Code</strong> или оба приложения. Нажмите <strong>«Установить»</strong>. Для уже установленного моста кнопка называется <strong>«Обновить»</strong>.</li>
-        <li><h3>Запустите MultiTool</h3>Войдите в свой аккаунт и оставьте MultiTool Desktop работать в фоне. Создавать там проект не нужно. Теперь откройте выбранные приложения.</li>
+        <li><h3>Выберите, где работать</h3>На экране «Куда подключить модели?» отметьте <strong>OpenCode</strong>, <strong>T3 Code</strong> или <strong>DeepSeek Harness</strong>. DeepSeek Harness выбирается отдельно от OpenCode/T3 и не требует их установки. Нажмите <strong>«Установить»</strong>. Для уже установленного моста кнопка называется <strong>«Обновить»</strong>.</li>
+        <li><h3>Запустите MultiTool</h3>Войдите в свой аккаунт и оставьте MultiTool Desktop работать в фоне. Создавать там проект не нужно. Для DeepSeek Harness полностью перезапустите MultiTool и откройте DeepSeek Harness. Теперь откройте выбранные приложения.</li>
       </ol>
       <figure>
-        <button class="shot" type="button" aria-label="Увеличить снимок установщика"><img src="../assets/guide/setup.png" alt="Установщик MultiTool Relay с выбором OpenCode и T3 Code"></button>
-        <figcaption>В примере выбраны оба приложения. Нажмите на снимок, чтобы увеличить.</figcaption>
+        <button class="shot" type="button" aria-label="Увеличить снимок установщика"><img src="../assets/guide/setup.png" alt="Установщик MultiTool Relay с выбором приложений"></button>
+        <figcaption>В примере выбраны приложения. Нажмите на снимок, чтобы увеличить.</figcaption>
       </figure>
     </div>
-    <p class="note"><strong>Только исходники, без EXE?</strong> Откройте <code>install.cmd</code> из распакованной папки. Для этого способа нужен Python 3.11–3.14 x64 с pip.</p>
+    <p class="note"><strong>Только исходники, без EXE?</strong> Откройте <code>install.cmd</code> из распакованной папки. Для этого способа нужен Python 3.11–3.14 x64 с pip. Для DeepSeek Harness: <code>install.cmd -Target DSH</code>.</p>
   </section>
   <section id="first" aria-labelledby="first-title">
     <p class="eyebrow">02 · Первый запрос</p>
@@ -194,6 +194,7 @@ nav a{color:var(--accent)}
     <div class="start">
       <article><h3>OpenCode</h3><p>В новом чате откройте список моделей. Найдите группу <strong>MultiTool Relay</strong> и выберите модель.</p></article>
       <article><h3>T3 Code</h3><p>В списке провайдеров выберите <strong>OpenCode</strong> (в старом профиле: <strong>MultiTool Relay (OpenCode)</strong>), затем модель. Для ручной проверки действий включите режим <strong>«Под контролем»</strong>.</p></article>
+      <article><h3>DeepSeek Harness</h3><p>В настройках модели выберите провайдера <strong>MultiTool Relay</strong> и модель <strong>MultiTool DeepSeek V4.1 Flash</strong>. Если провайдера нет, полностью перезапустите MultiTool и DeepSeek Harness.</p></article>
     </div>
     <p class="test"><strong>Быстрая проверка.</strong> Отправьте «Ответь одним словом: привет». Если пришёл ответ, текстовый запрос прошёл через мост. Он расходует лимит вашего аккаунта MultiTool. Отдельный ключ модели не нужен.</p>
   </section>
@@ -236,10 +237,10 @@ nav a{color:var(--accent)}
     <div>
       <p class="eyebrow">Контекст чата</p>
       <h2 id="context-title">Сколько места осталось в чате</h2>
-      <p>В Компике отдельно видны окно выбранной сессии, токены отдельного ответа и квота аккаунта. Если данных нет, точный процент не показывается. Кнопки сжатия в Компике нет: оно остаётся в OpenCode или T3.</p>
+      <p>В Компике отдельно видны окно выбранной сессии, токены отдельного ответа и квота аккаунта. Если данных нет, точный процент не показывается. Кнопки сжатия в Компике нет: оно остаётся в OpenCode, T3 или DeepSeek Harness.</p>
     </div>
     <div>
-      <p>Окно DeepSeek V4.1 Flash по умолчанию составляет 512 000 токенов. В beta.12 проверенный мастер установки поднимает прежний штатный лимит 65 536 до 512 000. Ранее заданные вручную лимиты сохраняются. После установки откройте OpenCode или T3 заново и отправьте сообщение.</p>
+      <p>Окно DeepSeek V4.1 Flash по умолчанию составляет 512 000 токенов. В beta.12 проверенный мастер установки поднимает прежний штатный лимит 65 536 до 512 000. Ранее заданные вручную лимиты сохраняются. После установки откройте OpenCode, T3 или DeepSeek Harness заново и отправьте сообщение.</p>
       <p>Автосжатие выполняет OpenCode. В T3 для ручного сжатия отправьте <code>/compact</code> отдельным сообщением в нужном чате.</p>
       <p>Для перехода с beta.9 запустите новый Setup EXE поверх текущей версии и выберите «Обновить». Не удаляйте старую установку.</p>
     </div>
@@ -251,7 +252,7 @@ nav a{color:var(--accent)}
       <p>Начиная с beta.11 выберите «Установить» в уведомлении о проверенном выпуске. Это разрешение только для показанной версии, а не подписка на будущие автообновления. «Позже» оставляет текущую версию.</p>
     </div>
     <div>
-      <p>Сохраните работу и закройте MultiTool, OpenCode и T3. Relay не закроет их сам. Совместимое обновление заменит файлы программы и сохранит чаты, квоты, настройки и свои лимиты.</p>
+      <p>Сохраните работу и закройте MultiTool, OpenCode, T3 и DeepSeek Harness. Relay не закроет их сам. Совместимое обновление заменит файлы программы и сохранит чаты, квоты, настройки и свои лимиты.</p>
       <p>Если требуется изменить состав установки или профиль OpenCode, используйте обычный Setup поверх старой версии. Файл обслуживания Relay остаётся установленным.</p>
     </div>
   </section>
@@ -262,7 +263,7 @@ nav a{color:var(--accent)}
       <p>Relay соединяет приложения на вашем компьютере. Модели не работают без сети: текст и вложения запроса обрабатываются через MultiTool.</p>
     </div>
     <div>
-      <details><summary>Установщик не нашёл приложение. Что делать?</summary><p>Убедитесь, что MultiTool Desktop и выбранное приложение установлены, затем нажмите «Проверить снова». Для подключения OpenCode отдельно или вместе с T3 нужен OpenCode CLI версии 2.0.18 или новее в ветке 2.x. Если выбран только T3 Code и CLI нет, мастер может скачать его. Для загрузки потребуется интернет.</p></details>
+      <details><summary>Установщик не нашёл приложение. Что делать?</summary><p>Убедитесь, что MultiTool Desktop и выбранное приложение установлены, затем нажмите «Проверить снова». Для подключения OpenCode отдельно или вместе с T3 нужен OpenCode CLI версии 2.0.18 или новее в ветке 2.x. Если выбран только T3 Code и CLI нет, мастер может скачать его. Для загрузки потребуется интернет. Для DeepSeek Harness запустите приложение один раз, чтобы создался профиль <code>desktop</code>, и нажмите «Проверить снова».</p></details>
       <details><summary>Почему не видно моделей?</summary><p>Убедитесь, что вошли в MultiTool Desktop. После установки полностью перезапустите MultiTool и приложение, где выбираете модель. Если нужной группы всё ещё нет, откройте установщик и проверьте выбранное приложение.</p></details>
       <details><summary>Почему вместо процента стоит прочерк?</summary><p>Виджет не получил свежие данные о лимите. Прочерк не означает нулевой остаток. Проверьте, запущен ли MultiTool Desktop. Нажмите на индикатор и выберите V4.1 или V4. Основная строка покажет лимит выбранной модели и запомнит выбор.</p></details>
       <details><summary>Можно запустить два чата одновременно?</summary><p>Да, в одном приложении или в разных. Одновременно обрабатываются до двух запросов. Вместе с очередью мост принимает до четырёх. Счётчик «Очередь» показывает только ожидающие запросы, а не число приложений.</p></details>

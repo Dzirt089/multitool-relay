@@ -11,22 +11,33 @@ param(
   [Parameter(ParameterSetName='Install')]
   [Parameter(ParameterSetName='Uninstall')]
   [Parameter(ParameterSetName='Doctor')][switch]$T3,
-  [Parameter(ParameterSetName='Install')][ValidateSet('OpenCode','T3','Both')][string]$Target,
+  [Parameter(ParameterSetName='Install')]
+  [Parameter(ParameterSetName='Uninstall')]
+  [Parameter(ParameterSetName='Doctor')]
+  [Parameter(ParameterSetName='Rollback')][switch]$DSH,
+  [Parameter(ParameterSetName='Install')]
+  [Parameter(ParameterSetName='Uninstall')]
+  [Parameter(ParameterSetName='Doctor')]
+  [Parameter(ParameterSetName='Rollback')][string]$DshProfile='desktop',
+  [Parameter(ParameterSetName='Install')][ValidateSet('OpenCode','T3','Both','DSH')][string]$Target,
   [Parameter(ParameterSetName='Install')][string]$OpenCodeBinary
 )
 $ErrorActionPreference='Stop'
 if($Purge -and -not $Uninstall){throw '-Purge requires -Uninstall.'}
 if($Target -and $T3){throw 'Choose either -Target or the legacy -T3 switch.'}
-if(-not ($Uninstall -or $Rollback -or $Doctor -or $Status -or $Monitor -or $Widget -or $T3 -or $Target)){
+if($DSH -and $T3){throw 'Choose either -DSH or -T3.'}
+if($DSH -and $Target){throw 'Choose either -DSH or -Target.'}
+if(-not ($Uninstall -or $Rollback -or $Doctor -or $Status -or $Monitor -or $Widget -or $T3 -or $DSH -or $Target)){
   Write-Host '1. OpenCode only'
   Write-Host '2. T3 Code only'
   Write-Host '3. OpenCode and T3 Code'
-  $choices=@{'1'='OpenCode';'2'='T3';'3'='Both'}
-  Write-Host 'Choose 1, 2 or 3 (Enter to cancel): ' -NoNewline
+  Write-Host '4. DeepSeek Harness only'
+  $choices=@{'1'='OpenCode';'2'='T3';'3'='Both';'4'='DSH'}
+  Write-Host 'Choose 1, 2, 3 or 4 (Enter to cancel): ' -NoNewline
   $choice=[Console]::ReadLine()
   if(-not $choice){exit 0}
   $Target=$choices[$choice.Trim()]
-  if(-not $Target){throw 'Choose 1, 2 or 3, or pass -Target OpenCode, T3 or Both.'}
+  if(-not $Target){throw 'Choose 1, 2, 3 or 4, or pass -Target OpenCode, T3, Both or DSH.'}
 }
 
 $python=(Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
@@ -67,6 +78,8 @@ if($Widget){$flags+='--widget'}
 if($Doctor){$flags+='--doctor'}
 if($Live){$flags+='--live'}
 if($T3){$flags+='--t3'}
+if($DSH){$flags+='--dsh'}
+if($DSH -or $Target -eq 'DSH'){$flags+=@('--dsh-profile',$DshProfile)}
 if($Target){$flags+=@('--target',$Target.ToLowerInvariant())}
 if($OpenCodeBinary){
   $flags+=@('--opencode-binary',$OpenCodeBinary)

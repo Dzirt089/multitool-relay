@@ -45,7 +45,7 @@
      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" Margin="34,0,0,0">
       <TextBlock Name="Eyebrow" Text="МАСТЕР УСТАНОВКИ   /   WINDOWS" FontSize="11" Foreground="#8DD5B5" FontWeight="Bold"/>
       <TextBlock Text="MultiTool Relay" Margin="-2,5,0,3" FontWeight="Bold" FontSize="36" Foreground="White"/>
-      <TextBlock FontSize="15" Foreground="#C1C4CA" Text="Модели MultiTool в OpenCode и T3 Code."/>
+      <TextBlock FontSize="15" Foreground="#C1C4CA" Text="Модели MultiTool в OpenCode, T3 Code и DeepSeek Harness."/>
      </StackPanel>
     </Grid>
     <StackPanel Margin="32,20,32,12">
@@ -53,6 +53,7 @@
      <TextBlock Name="Intro" Foreground="{StaticResource Quiet}" Margin="0,5,0,15" Text="Проверяем установленные приложения…"/>
      <StackPanel Name="Selection">
       <Grid>
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
        <CheckBox Name="OC" IsEnabled="False" AutomationProperties.Name="OpenCode">
         <DockPanel><Image Name="OCLogo" Height="32" Width="32" Margin="0,0,12,0" VerticalAlignment="Center"/>
@@ -61,6 +62,10 @@
        <CheckBox Name="T3" Grid.Column="2" IsEnabled="False" AutomationProperties.Name="T3 Code">
         <DockPanel><Image Name="T3Logo" Height="32" Width="32" Margin="0,0,12,0" VerticalAlignment="Center"/>
          <StackPanel><TextBlock Text="T3 Code" FontSize="16" FontWeight="SemiBold"/><TextBlock Name="T3Label" FontSize="13" Foreground="{StaticResource Quiet}" Text="Проверка…"/></StackPanel></DockPanel>
+       </CheckBox>
+       <CheckBox Name="DSH" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,12,0,0" IsEnabled="False" AutomationProperties.Name="DeepSeek Harness">
+        <DockPanel><Image Name="DSHLogo" Height="32" Width="32" Margin="0,0,12,0" VerticalAlignment="Center"/>
+         <StackPanel><TextBlock Text="DeepSeek Harness" FontSize="16" FontWeight="SemiBold"/><TextBlock Name="DSHLabel" FontSize="13" Foreground="{StaticResource Quiet}" Text="Проверка…"/></StackPanel></DockPanel>
        </CheckBox>
       </Grid>
       <Border Background="#17191C" Padding="15,12" CornerRadius="10" Margin="0,16,0,0">

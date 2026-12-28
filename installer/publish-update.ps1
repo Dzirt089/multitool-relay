@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$NotesFile
 )
 $ErrorActionPreference='Stop'
-$repoName='g1eba1terr-netizen/multitool-relay'
+$repoName='Dzirt089/multitool-relay'
 $notes=(Resolve-Path -LiteralPath $NotesFile).Path
 $repo=Split-Path -Parent $PSScriptRoot
 function Invoke-Checked([string]$Program,[string[]]$Arguments){

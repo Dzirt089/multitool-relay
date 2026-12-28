@@ -19,7 +19,7 @@ using Microsoft.Win32.SafeHandles;
 // This code runs in the EXISTING local installation. No arbitrary update URL,
 // public key, target directory, script or executable can be passed on the CLI.
 internal sealed partial class Setup {
-    const string Repository="g1eba1terr-netizen/multitool-relay";
+    const string Repository="Dzirt089/multitool-relay";
     const string UpdateAsset="MultiTool-Relay-Setup.exe";
     const int PackageLimit=128*1024*1024;
     static readonly string[] Modules={"worker.mjs","engine.mjs","legacy-engine.mjs","bridge.py",

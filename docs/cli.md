@@ -1,6 +1,6 @@
 # MultiTool Relay · CLI
 
-[Быстрый старт](../README.md#quick-start) · [Виджет](../README.ru.md) · [English](../README.en.md) · [Tests](#tests)
+[Быстрый старт](../README.md#quick-start) · [Виджет](../README.ru.md) · [DeepSeek Harness](dsh.md) · [English](../README.en.md) · [Tests](#tests)
 
 Для обычной установки используйте **MultiTool-Relay-Setup.exe**. Здесь описана альтернатива для исходников и диагностики. Команды `install.cmd` выполняются в **PowerShell из корня репозитория**, а не из папки `docs`. Отдельный Python требуется именно для `install.cmd`.
 
@@ -32,6 +32,7 @@
 | 1 · OpenCode only | `.\install.cmd -Target OpenCode` | В общем профиле OpenCode 2. |
 | 2 · T3 Code only | `.\install.cmd -Target T3` | В T3, через отдельный `t3-opencode.json`. |
 | 3 · Both | `.\install.cmd -Target Both` | В обоих приложениях через общий профиль OpenCode. |
+| 4 · DeepSeek Harness only | `.\install.cmd -Target DSH` | В профиле DeepSeek Harness; OpenCode и T3 не требуются. |
 
 **Не найден OpenCode CLI?** Требуется ветка 2.x, версия 2.0.18 или новее. Вариант T3 при отсутствии CLI скачает закреплённую версию с GitHub и проверит SHA-256. Для остальных вариантов сначала установите CLI. Если он лежит вне стандартных папок, подставьте путь к своему `opencode.exe`:
 
@@ -52,6 +53,7 @@
 | `.\install.cmd -Status` | Состояние моста и текущего запроса / bridge status |
 | `.\install.cmd -Doctor` | Настройки и каталог OpenCode / OpenCode registration and catalog |
 | `.\install.cmd -T3 -Doctor` | Для T3 и обоих приложений: дополнительно проверяет регистрацию T3 и командную версию OpenCode / T3 driver and catalog |
+| `.\install.cmd -DSH -Doctor` | Проверяет провайдер MultiTool Relay в DeepSeek Harness и его credentials / DSH provider and credentials |
 | `.\install.cmd -Widget` | Открыть виджет / launch the widget |
 | `.\install.cmd -Monitor` | Открыть монитор в браузере / open the web monitor |
 
@@ -60,6 +62,7 @@
 ```powershell
 .\install.cmd -Doctor -Live       # OpenCode
 .\install.cmd -T3 -Doctor -Live   # T3 / Both
+.\install.cmd -DSH -Doctor -Live  # DeepSeek Harness
 ```
 
 **Демо без моделей / Offline widget demo.** Тестовые задачи, решения по разрешениям отключены. Для просмотра примера из исходников:
@@ -80,6 +83,7 @@ powershell.exe -STA -File .\widget.ps1 -Demo -Expanded
 | :--- | :--- | :--- |
 | Откат / Rollback | `.\install.cmd -Rollback` | Возвращает предыдущее состояние файлов последней операции, если позже их не изменяли вручную. |
 | Отключить / Disable | `.\install.cmd -T3 -Uninstall` | Отключает интеграцию, оставляет локальные данные Relay, настройки лимитов и загруженную CLI. |
+| DeepSeek Harness / DSH | `.\install.cmd -DSH -Uninstall` | Убирает провайдер DSH, credential ref и плагин MultiTool. |
 | Полностью удалить / Purge | `.\install.cmd -Uninstall -Purge` | Удаляет регистрацию и служебные файлы Relay, включая локальный ключ, историю моста и данные отката. |
 
 **Перед полным удалением** закройте виджет, MultiTool, T3 и OpenCode. Команда `-Purge` необратима. Проекты и чаты в приложениях остаются. Если файлы заняты, закройте использующие их процессы и повторите удаление.

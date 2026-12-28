@@ -2499,8 +2499,8 @@ namespace MultiToolRelayWidget
 
         // Unpackaged widgets can read public release tags only. Only an installed
         // matching Setup can verify signed manifests or change the installation.
-        private const string WidgetVersion="0.1.0-beta.17";
-        private const string ReleasePage="https://github.com/g1eba1terr-netizen/multitool-relay/releases";
+        private const string WidgetVersion="0.1.0-beta.18";
+        private const string ReleasePage="https://github.com/Dzirt089/multitool-relay/releases";
         private volatile bool autoUpdate;
         private bool notifyUpdates=true, supportsUpdates, checkingUpdate;
         private string installedTag="v"+WidgetVersion, availableTag="", lastNotified="", pendingInstalled="";
@@ -2572,7 +2572,7 @@ namespace MultiToolRelayWidget
         private static string LatestPublicTag(string current)
         {
             ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
-            var r=(HttpWebRequest)WebRequest.Create("https://api.github.com/repos/g1eba1terr-netizen/multitool-relay/releases?per_page=20");
+            var r=(HttpWebRequest)WebRequest.Create("https://api.github.com/repos/Dzirt089/multitool-relay/releases?per_page=20");
             r.UserAgent="MultiTool-Relay-Widget";r.Timeout=r.ReadWriteTimeout=12000;
             r.AllowAutoRedirect=false;r.UseDefaultCredentials=false;
             using(var response=(HttpWebResponse)r.GetResponse())

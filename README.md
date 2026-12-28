@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">MultiTool Relay</h1>
-<p align="center"><strong>Модели MultiTool в OpenCode и T3 Code</strong><br>Windows 10 и 11 · x64</p>
+<p align="center"><strong>Модели MultiTool в OpenCode, T3 Code и DeepSeek Harness</strong><br>Windows 10 и 11 · x64</p>
 <p align="center">
   <a href="#quick-start"><strong>Установить на Windows</strong></a> ·
   <a href="README.ru.md">Гид по виджету</a> ·
@@ -11,7 +11,7 @@
   <a href="README.en.md">English</a>
 </p>
 
-Выберите DeepSeek или GigaChat прямо в проекте OpenCode или T3 Code. Relay передаёт запросы через ваш аккаунт MultiTool Desktop. Отдельный ключ API не нужен. Создавать копию проекта в MultiTool тоже не нужно.
+Выберите DeepSeek или GigaChat прямо в проекте OpenCode, T3 Code или DeepSeek Harness. Relay передаёт запросы через ваш аккаунт MultiTool Desktop. Отдельный ключ API не нужен. Создавать копию проекта в MultiTool тоже не нужно.
 
 **Маленький компьютер на рабочем столе** собирает уведомления из обоих приложений. Например, пока T3 меняет анимацию, вы видите, что OpenCode ждёт разрешения запустить тесты.
 
@@ -24,15 +24,15 @@
 
 ## Как установить
 
-**Перед запуском.** Установите [MultiTool Desktop](https://multitool.works/), войдите в аккаунт и подготовьте [OpenCode 2](https://opencode.ai/download), [T3 Code](https://t3.codes/download) или оба приложения. Сохраните работу и полностью закройте **MultiTool, OpenCode и T3 Code**, в том числе в трее рядом с часами. Мастер сам их не завершает.
+**Перед запуском.** Установите [MultiTool Desktop](https://multitool.works/), войдите в аккаунт и подготовьте [OpenCode 2](https://opencode.ai/download), [T3 Code](https://t3.codes/download), [DeepSeek Harness](https://www.deepseek.com/en/harness) или несколько приложений. DeepSeek Harness запустите один раз, чтобы появился профиль `desktop`. Сохраните работу и полностью закройте **MultiTool, OpenCode, T3 Code и DeepSeek Harness**, в том числе в трее рядом с часами. Мастер сам их не завершает.
 
-1. **Откройте `MultiTool-Relay-Setup.exe`.** Если в [Releases](https://github.com/g1eba1terr-netizen/multitool-relay/releases) у нужной версии нет этого файла, используйте [установку из исходников](docs/cli.md). Для EXE не нужны терминал и отдельная установка Python.
-2. **Отметьте OpenCode, T3 Code или оба приложения** и нажмите **«Установить»**. Если Relay уже подключён, кнопка называется **«Обновить»**. Для OpenCode нужна установленная командная версия OpenCode 2. Если нужен только T3 Code, мастер при необходимости скачает её сам и проверит контрольную сумму.
-3. **Дождитесь сообщения «MultiTool Relay установлен».** Запустите MultiTool Desktop, проверьте вход в аккаунт и откройте выбранные приложения. В мастере нажмите **«Открыть виджет»**. MultiTool можно свернуть, но не закрывать.
+1. **Откройте `MultiTool-Relay-Setup.exe`.** Если в [Releases](https://github.com/Dzirt089/multitool-relay/releases) у нужной версии нет этого файла, используйте [установку из исходников](docs/cli.md). Для EXE не нужны терминал и отдельная установка Python.
+2. **Отметьте OpenCode, T3 Code или DeepSeek Harness** и нажмите **«Установить»**. Если Relay уже подключён, кнопка называется **«Обновить»**. Для OpenCode нужна установленная командная версия OpenCode 2. Если нужен только T3 Code, мастер при необходимости скачает её сам и проверит контрольную сумму. **DeepSeek Harness** выбирается отдельно от OpenCode/T3 и не требует их установки.
+3. **Дождитесь сообщения «MultiTool Relay установлен».** Полностью перезапустите MultiTool Desktop, проверьте вход в аккаунт и откройте выбранные приложения. Для DeepSeek Harness выберите провайдера **MultiTool Relay** в настройках модели. В мастере нажмите **«Открыть виджет»**. MultiTool можно свернуть, но не закрывать.
 
 <p align="center">
-  <img src="assets/guide/setup.png" width="750" alt="Выбор подключения в мастере MultiTool Relay: OpenCode, T3 Code или оба приложения"><br>
-  <sub>Мастер установки. Здесь отмечены оба приложения.</sub>
+  <img src="assets/guide/setup.png" width="750" alt="Выбор подключения в мастере MultiTool Relay"><br>
+  <sub>Мастер установки: OpenCode, T3 Code и DeepSeek Harness.</sub>
 </p>
 
 ## Первый запрос
@@ -41,6 +41,7 @@
 | :--- | :--- |
 | **OpenCode** | Группа **MultiTool Relay** → **MultiTool DeepSeek V4.1 Flash** |
 | **T3 Code** | **OpenCode** (в старом профиле: **MultiTool Relay (OpenCode)**) → **MultiTool DeepSeek V4.1 Flash**. Для подтверждения действий включите **Supervised**. |
+| **DeepSeek Harness** | Провайдер **MultiTool Relay** → **MultiTool DeepSeek V4.1 Flash** |
 
 Отправьте: **«Ответь только числом: 17 + 25. Не используй инструменты».** Ответ `42` в исходном чате подтвердит, что модель отвечает. Это настоящий запрос, он расходует лимит MultiTool. Если установили оба приложения, проверьте каждое отдельно.
 
@@ -66,6 +67,6 @@
 - **Гид с иллюстрациями:** после установки откройте **Пуск → MultiTool Relay → Руководство**. В копии репозитория откройте [HTML-файл](docs/relay-windows-guide.html) в браузере, не перемещая папку `assets`.
 - **Для разработчиков:** [команды и тесты](docs/cli.md) · [совместимость](VALIDATION.md) · [прямой ACP](ACP.md) · [история изменений](CHANGELOG.md).
 
-Relay работает на вашем компьютере. Запросы и переданный в них контекст обрабатывает сервис MultiTool через ваш аккаунт. Это независимый проект, не официальный клиент MultiTool, OpenCode или T3 Code.
+Relay работает на вашем компьютере. Запросы и переданный в них контекст обрабатывает сервис MultiTool через ваш аккаунт. Это независимый проект, не официальный клиент MultiTool, OpenCode, T3 Code или DeepSeek Harness.
 
 [Безопасность](SECURITY.md) · [Участие в проекте](CONTRIBUTING.md) · [Сторонние компоненты](THIRD_PARTY_NOTICES.md) · [Лицензия MIT](LICENSE)

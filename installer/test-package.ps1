@@ -22,7 +22,7 @@ try {
     $test=Start-Process -FilePath $exe -ArgumentList @('--self-test',('"'+$report+'"')) -WindowStyle Hidden -Wait -PassThru
     if ($test.ExitCode -ne 0) {throw ('Self-test failed: '+ (Get-Content -Raw -LiteralPath $report))}
     $result=Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
-    foreach ($flag in 'ok','repair','rollback','disable','purge','bridgeImports','health','sideBySideABI','contextMigration') {
+    foreach ($flag in 'ok','repair','rollback','disable','purge','bridgeImports','health','sideBySideABI','contextMigration','dsh') {
         if ($result.$flag -ne $true) {throw "Failed test: $flag"}
     }
     'PASS: package install/repair, migration, bridge /health, rollback and purge'
@@ -76,7 +76,21 @@ try {
     $data['target']='both';$data['t3']=$false
     $t.GetMethod('ShowSelection',$iflags).Invoke($w,@($data.PSObject.BaseObject))
     if($wnd.FindName('Next').IsEnabled){throw 'A partially detected upgrade must not preselect another mode'}
-    'PASS: setup retains recognized targets and does not guess an unknown upgrade mode'
+    $dshData=New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $dshData['multi']=$true;$dshData['cli']=$false;$dshData['desktop']=$false;$dshData['t3']=$false
+    $dshData['dsh']=$true;$dshData['dsh_installed']=$true;$dshData['dsh_profile']=$true
+    $dshData['exists']=$true;$dshData['backup']=$false;$dshData['installed']=$false
+    $t.GetMethod('ShowSelection',$iflags).Invoke($w,@($dshData.PSObject.BaseObject))
+    if($t.GetField('target',$iflags).GetValue($w) -ne 'dsh' -or !$wnd.FindName('Next').IsEnabled -or !$wnd.FindName('DSH').IsChecked){throw 'DSH target was not selected'}
+    $dshData['installed']=$true;$dshData['target']='dsh'
+    $t.GetMethod('ShowSelection',$iflags).Invoke($w,@($dshData.PSObject.BaseObject))
+    if($t.GetField('target',$iflags).GetValue($w) -ne 'dsh'){throw 'DSH upgrade target mismatch'}
+    $dshData['dsh']=$false;$dshData['dsh_installed']=$true;$dshData['target']=$null
+    $t.GetMethod('ShowSelection',$iflags).Invoke($w,@($dshData.PSObject.BaseObject))
+    if($wnd.FindName('Next').IsEnabled){throw 'DSH without a ready profile must not enable install'}
+    $dshData['backup']=$true;$dshData['installed']=$true
+    $t.GetMethod('ShowSelection',$iflags).Invoke($w,@($dshData.PSObject.BaseObject))
+    'PASS: setup retains recognized targets, supports DSH, and does not guess an unknown upgrade mode'
     $t.GetMethod('Maintenance',$iflags).Invoke($w,@())
     if(!$wnd.FindName('Undo').IsEnabled -or !$wnd.FindName('Disable').IsEnabled -or !$wnd.FindName('Erase').IsEnabled){throw 'maintenance'}
     'PASS: 8 WPF states, T3/OpenCode targets, missing MultiTool gates and maintenance options'

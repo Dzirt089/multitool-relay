@@ -27,8 +27,8 @@ using Proc=System.Diagnostics.Process;
 [assembly:AssemblyProduct("MultiTool Relay")]
 [assembly:AssemblyDescription("Personal installation and maintenance for MultiTool Relay")]
 [assembly:AssemblyVersion("1.0.0.0")]
-[assembly:AssemblyFileVersion("0.1.0.17")]
-[assembly:AssemblyInformationalVersion("0.1.0-beta.17")]
+[assembly:AssemblyFileVersion("0.1.0.18")]
+[assembly:AssemblyInformationalVersion("0.1.0-beta.18")]
 
 internal sealed partial class Setup {
     static readonly Assembly App=Assembly.GetExecutingAssembly();
@@ -73,7 +73,7 @@ internal sealed partial class Setup {
     }
     static bool Flag(Dictionary<string,object> d,string name){object v;return d.TryGetValue(name,out v)&&v is bool&&(bool)v;}
     static Dictionary<string,object> Run(string command, Action<string> message){
-        if(!new[]{"probe","selftest","install opencode","install both","install t3","rollback","disable","purge"}.Contains(command))
+        if(!new[]{"probe","selftest","install opencode","install both","install t3","install dsh","rollback","disable","purge"}.Contains(command))
             throw new ArgumentException("Unknown setup request");
         var start=new ProcessStartInfo(IOPath.Combine(Stage,"python","python.exe"),
             "-I -B -u -X utf8 "+Quote(IOPath.Combine(Stage,"host.py"))+" "+command);
@@ -172,11 +172,13 @@ internal sealed partial class Setup {
         w.MaxWidth=SystemParameters.WorkArea.Width;
         Get<Image>("Hero").Source=ImageData(Resource("Hero.png"));
         var icons=Json.Deserialize<Dictionary<string,string>>(File.ReadAllText(IOPath.Combine(Stage,"widget-icons.json")));
-        foreach(var item in new[]{"OCLogo:opencode","T3Logo:t3","MTLogo:multitool"}){
+        foreach(var item in new[]{"OCLogo:opencode","T3Logo:t3","DSHLogo:deepseek","MTLogo:multitool"}){
             var p=item.Split(':');Get<Image>(p[0]).Source=ImageData(Convert.FromBase64String(icons[p[1]]));
         }
         w.Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e){if(working)e.Cancel=true;};
-        C("OC").Click+=delegate{Refresh();};C("T3").Click+=delegate{Refresh();};
+        C("OC").Click+=delegate{if(C("OC").IsChecked==true)C("DSH").IsChecked=false;Refresh();};
+        C("T3").Click+=delegate{if(C("T3").IsChecked==true)C("DSH").IsChecked=false;Refresh();};
+        C("DSH").Click+=delegate{if(C("DSH").IsChecked==true){C("OC").IsChecked=false;C("T3").IsChecked=false;}Refresh();};
         B("Back").Click+=delegate{if(maint||done&&!canLaunch)Detect();else w.Close();};
         B("Tools").Click+=delegate{Maintenance();};
         B("Check").Click+=delegate{Detect();};
@@ -210,7 +212,7 @@ internal sealed partial class Setup {
         if(busy||working)return;
         busy=true;done=false;canLaunch=false;
         Page("Selection");
-        B("Next").IsEnabled=B("Tools").IsEnabled=B("Check").IsEnabled=C("OC").IsEnabled=C("T3").IsEnabled=false;
+        B("Next").IsEnabled=B("Tools").IsEnabled=B("Check").IsEnabled=C("OC").IsEnabled=C("T3").IsEnabled=C("DSH").IsEnabled=false;
         T("Heading").Text="Куда подключить модели?";T("Intro").Text="Проверяем установленные приложения…";
         try{
             var p=await Task.Run(()=>Run("probe",delegate{}));
@@ -229,27 +231,31 @@ internal sealed partial class Setup {
         info=d;
         repaired=Flag(d,"installed");
         T("Heading").Text="Куда подключить модели?";
-        T("Intro").Text="Выберите одно приложение или оба сразу.";
-        bool oc=Flag(d,"cli"),t3=Flag(d,"t3");
+        T("Intro").Text="Выберите OpenCode, T3 Code или DeepSeek Harness.";
+        bool oc=Flag(d,"cli"),t3=Flag(d,"t3"),dsh=Flag(d,"dsh");
         object priorTarget;
         string previous=d.TryGetValue("target",out priorTarget)?priorTarget as string:null;
         previous=previous??(repaired?"unknown":"");
         if(previous=="both" && (!oc || !t3))previous="unknown";
-        C("OC").IsEnabled=oc;C("OC").IsChecked=oc && (previous=="" || previous=="opencode" || previous=="both");
-        C("T3").IsEnabled=t3;C("T3").IsChecked=t3 && (previous=="" || previous=="t3" || previous=="both");
+        bool selectDsh=dsh && (previous=="dsh" || (previous=="" && !oc && !t3));
+        C("OC").IsEnabled=oc;C("OC").IsChecked=oc && !selectDsh && (previous=="" || previous=="opencode" || previous=="both");
+        C("T3").IsEnabled=t3;C("T3").IsChecked=t3 && !selectDsh && (previous=="" || previous=="t3" || previous=="both");
+        C("DSH").IsEnabled=dsh;C("DSH").IsChecked=selectDsh;
         T("OCLabel").Text=oc?(Flag(d,"desktop")?"Установлен":"Найден CLI"):Flag(d,"desktop")?"Не найден CLI 2.x":"Не найден";
         T("T3Label").Text=t3?"Установлен":"Не найден";
+        T("DSHLabel").Text=dsh?"Установлен":Flag(d,"dsh_installed")?"Запустите DeepSeek Harness один раз":"Не найден";
         T("MTLabel").Text=Flag(d,"multi")?"MultiTool установлен":"MultiTool не найден";
         B("Tools").IsEnabled=Flag(d,"exists");
         B("Next").Content=repaired?"Обновить":"Установить";
         Refresh();
     }
     void Refresh(){
-        bool oc=C("OC").IsChecked==true,t3=C("T3").IsChecked==true,multi=Flag(info,"multi");
-        target=oc?(t3?"both":"opencode"):(t3?"t3":"");
+        bool oc=C("OC").IsChecked==true,t3=C("T3").IsChecked==true,dsh=C("DSH").IsChecked==true,multi=Flag(info,"multi");
+        target=dsh?"dsh":(oc?(t3?"both":"opencode"):(t3?"t3":""));
         B("Next").IsEnabled=multi&&target!="";
-        T("Hint").Text=!multi?"Установите MultiTool, затем нажмите «Проверить снова».":target==""?"Нужен OpenCode 2 или T3 Code. Установите приложение или выберите его выше.":"Для запросов оставьте MultiTool запущенным и войдите в аккаунт.";
-        T("Info").Text=(target=="t3"&&!Flag(info,"cached")?"Без совместимого CLI мастер скачает проверенный OpenCode 2 для T3. ":"")+
+        T("Hint").Text=!multi?"Установите MultiTool, затем нажмите «Проверить снова».":target==""?"Нужен OpenCode 2, T3 Code или DeepSeek Harness. Установите приложение или выберите его выше.":"Для запросов оставьте MultiTool запущенным и войдите в аккаунт.";
+        string dshNote=target=="dsh"?"DeepSeek Harness получит провайдер MultiTool Relay в профиле desktop. OpenCode и T3 не нужны. ":"";
+        T("Info").Text=(target=="t3"&&!Flag(info,"cached")?"Без совместимого CLI мастер скачает проверенный OpenCode 2 для T3. ":"")+dshNote+
             (repaired?"Ранее подключённые приложения останутся активными. ":"Только для вашего профиля Windows. ")+
             "Мастер предложит закрыть открытые приложения и сохранит копию настроек.";
     }
@@ -277,10 +283,11 @@ internal sealed partial class Setup {
     // Interactive wizard only. Never send a close request to a CLI, invisible
     // helper, another session or a new process that happens to reuse a PID.
     static readonly string[] ClientNames={"T3 Code","T3 Code (Beta)","T3 Code (Alpha)","T3 Code (Nightly)",
-        "OpenCode","OpenCode Desktop","opencode-cli","opencode2","MultiTool"};
+        "OpenCode","OpenCode Desktop","opencode-cli","opencode2","MultiTool","DeepSeek Harness"};
     static readonly Dictionary<string,string> DesktopFolders=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){
         {"MultiTool","MultiTool"},{"OpenCode","ai.opencode.desktop"},{"OpenCode Desktop","ai.opencode.desktop"},
-        {"T3 Code","t3code"},{"T3 Code (Beta)","t3code"},{"T3 Code (Alpha)","t3code"},{"T3 Code (Nightly)","t3code"}};
+        {"T3 Code","t3code"},{"T3 Code (Beta)","t3code"},{"T3 Code (Alpha)","t3code"},{"T3 Code (Nightly)","t3code"},
+        {"DeepSeek Harness","DeepSeek Harness"}};
     static readonly string[] DesktopBases={
         IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs"),
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
@@ -726,7 +733,7 @@ internal sealed partial class Setup {
     async void Apply(string action){
         if(working||busy)return;
         bool install=action.StartsWith("install ");
-        string warning=action=="purge"?"Удалить файлы Relay, сохранённые настройки, локальную историю и резервную копию? Отменить это действие нельзя.":action=="rollback"?"Восстановить предыдущую конфигурацию Relay из резервной копии?":"Отключить Relay в OpenCode и T3 Code, сохранив его рабочие данные?";
+        string warning=action=="purge"?"Удалить файлы Relay, сохранённые настройки, локальную историю и резервную копию? Отменить это действие нельзя.":action=="rollback"?"Восстановить предыдущую конфигурацию Relay из резервной копии?":"Отключить Relay в OpenCode, T3 Code и DeepSeek Harness, сохранив его рабочие данные?";
         if(!install && MessageBox.Show(w,warning,"MultiTool Relay",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         Socket lease=null;
         working=true;
@@ -821,7 +828,7 @@ internal sealed partial class Setup {
             Get<ProgressBar>("Progress").Value=100;
             T("Heading").Text=install?(notice?"Подключено без части ярлыков":"MultiTool Relay установлен"):action=="purge"?"MultiTool Relay удалён":action=="rollback"?"Изменения отменены":"MultiTool Relay отключён";
             canLaunch=install&&File.Exists(IOPath.Combine(Root,"widget.ps1"));
-            T("Intro").Text=install?"Откройте MultiTool, войдите в аккаунт и запустите выбранные приложения. Для работы моста не закрывайте MultiTool.":"При следующем запуске приложения загрузят обновлённые настройки.";
+            T("Intro").Text=install?(action=="install dsh"?"Перезапустите MultiTool, войдите в аккаунт и откройте DeepSeek Harness. В списке моделей выберите MultiTool Relay → MultiTool DeepSeek V4.1 Flash.":"Откройте MultiTool, войдите в аккаунт и запустите выбранные приложения. Для работы моста не закрывайте MultiTool."):"При следующем запуске приложения загрузят обновлённые настройки.";
         }catch(Exception ex){T("Heading").Text="Действие не завершено";T("Intro").Text="Подробности ниже. Проверьте приложения и повторите попытку.";Log(ex.Message);}
         finally{if(lease!=null)lease.Dispose();}
         if(restart.Count!=0){

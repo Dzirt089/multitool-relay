@@ -22,10 +22,10 @@ The desktop companion shows which task needs approval, which is running and whic
 
 ## Quick start
 
-Install [MultiTool Desktop](https://multitool.works/) and sign in. Install [OpenCode 2](https://opencode.ai/download), [T3 Code](https://t3.codes/download), or both. Save your work and quit **MultiTool, OpenCode and T3 Code** fully, including any tray icons. Setup will not force-close your apps.
+Install [MultiTool Desktop](https://multitool.works/) and sign in. Install [OpenCode 2](https://opencode.ai/download), [T3 Code](https://t3.codes/download), [DeepSeek Harness](https://www.deepseek.com/en/harness), or several apps. Launch DeepSeek Harness once so its `desktop` profile exists. Save your work and quit **MultiTool, OpenCode, T3 Code and DeepSeek Harness** fully, including any tray icons. Setup will not force-close your apps.
 
-1. **Open `MultiTool-Relay-Setup.exe`.** If the file is missing from your version's [release assets](https://github.com/g1eba1terr-netizen/multitool-relay/releases), use the [source installer](docs/cli.md). You can [verify the EXE checksum](docs/cli.md#verify). The Windows EXE includes Python. You do not need a terminal or a separate Python installation to use it.
-2. **Choose one or both apps** and click **Установить** (Install) or **Обновить** (Update). Setup is in Russian. OpenCode and dual-client setups require an existing OpenCode 2 CLI (2.0.18 or later in the 2.x series). T3-only setup uses a separate configuration and can download a SHA-256-verified CLI if needed. The desktop apps are not included.
+1. **Open `MultiTool-Relay-Setup.exe`.** If the file is missing from your version's [release assets](https://github.com/Dzirt089/multitool-relay/releases), use the [source installer](docs/cli.md). You can [verify the EXE checksum](docs/cli.md#verify). The Windows EXE includes Python. You do not need a terminal or a separate Python installation to use it.
+2. **Choose OpenCode, T3 Code or DeepSeek Harness** and click **Установить** (Install) or **Обновить** (Update). Setup is in Russian. OpenCode and dual-client setups require an existing OpenCode 2 CLI (2.0.18 or later in the 2.x series). T3-only setup uses a separate configuration and can download a SHA-256-verified CLI if needed. DeepSeek Harness is selected separately and does not require OpenCode or T3. The desktop apps are not included.
 3. **Once setup finishes**, start MultiTool Desktop, sign in and open your selected clients. Click **Открыть виджет** (Open widget). Keep MultiTool running. You can minimize it.
 
 <p align="center">
@@ -36,6 +36,7 @@ Install [MultiTool Desktop](https://multitool.works/) and sign in. Install [Open
 | :--- | :--- |
 | **OpenCode** | **MultiTool Relay** → **MultiTool DeepSeek V4.1 Flash** |
 | **T3 Code** | **OpenCode** (older profiles: **MultiTool Relay (OpenCode)**) → **MultiTool DeepSeek V4.1 Flash**. Select **Supervised** for permission prompts. |
+| **DeepSeek Harness** | Provider **MultiTool Relay** → **MultiTool DeepSeek V4.1 Flash** |
 
 Try **“Reply with only the number: 17 + 25. Do not use any tools.”** A reply of `42` in the original chat confirms the model answered. This is a real request against your MultiTool allowance. If you installed both integrations, test each one separately.
 

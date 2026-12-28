@@ -3,6 +3,7 @@ import shutil
 from pathlib import Path
 from stat import FILE_ATTRIBUTE_REPARSE_POINT
 from time import strftime
+import setup_dsh
 
 src=Path(__file__).resolve().parent
 home=Path.home()
@@ -39,6 +40,15 @@ modules=("worker.mjs","engine.mjs","legacy-engine.mjs","bridge.py","widget.ps1",
 targets={ "open":oc, "multi":mt, **{n:root/n for n in modules},
     "work":root/"workspace"/"opencode.json", "runtime":root/"runtime.json", "enabled":root/"enabled",
     "t3":t3, "limits":root/"model-limits.json", "t3_open":root/"t3-opencode.json"}
+dsh_profile=setup_dsh.DEFAULT_PROFILE
+
+def configure_dsh(profile):
+    global dsh_profile
+    dsh_profile=profile
+    targets["dsh_patch"]=setup_dsh.profile_patch_path(profile)
+    targets["dsh_creds"]=setup_dsh.credentials_path()
+
+configure_dsh(dsh_profile)
 rollback_path=root/"rollback-local.json"
 
 def existing(p):
@@ -126,7 +136,57 @@ V41_STOCK_CONTEXT=512000
 LEGACY_V41_LIMIT={"context":65536,"output":8192}
 
 
-def doctor(with_t3=False, live=False):
+def doctor_dsh(live=False):
+    m,_=load(mt)
+    if not (root/"enabled").is_file() or plugin_uri not in m.get("plugin",[]):
+        raise SystemExit("MultiTool: bridge plugin not registered or not enabled.")
+    if not (root/"local.key").is_file(): raise SystemExit("Bridge local key is missing.")
+    key=(root/"local.key").read_text().strip()
+    patch=targets["dsh_patch"]; creds=targets["dsh_creds"]
+    if not patch.is_file():
+        raise SystemExit("DeepSeek Harness: provider is not installed (profile patch is missing).")
+    patch_text=patch.read_text(encoding="utf-8-sig")
+    if not setup_dsh.provider_present(patch_text):
+        raise SystemExit("DeepSeek Harness: MultiTool Relay provider is not configured.")
+    for model_id,_,_,_ in setup_dsh.MODELS:
+        if model_id not in patch_text:
+            raise SystemExit("DeepSeek Harness: the profile patch is missing one of the relay models.")
+    if not creds.is_file() or not setup_dsh.credential_present(creds.read_text(encoding="utf-8-sig"),key):
+        raise SystemExit("DeepSeek Harness: MULTITOOL_RELAY_KEY is missing or does not match the local bridge key.")
+    headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}
+    origin="http://127.0.0.1:37923"
+    def call(path,payload=None):
+        req=urllib.request.Request(origin+path,data=None if payload is None else json.dumps(payload).encode(),headers=headers)
+        with urllib.request.urlopen(req,timeout=35 if payload else 4) as r:return json.load(r)
+    try: found=call("/v1/models")
+    except urllib.error.HTTPError as e: raise SystemExit(f"Local bridge did not accept the check (HTTP {e.code}).")
+    except (OSError,ValueError): raise SystemExit("Bridge is not responding. Check whether MultiTool is open and restart it if the plugin was just installed.")
+    ids=set(m.get("id") for m in found.get("data",[]) if isinstance(m,dict))
+    wanted={model_id for model_id,_,_,_ in setup_dsh.MODELS}
+    if not wanted.issubset(ids):
+        raise SystemExit("The bridge model list does not match the configured relay models.")
+    stage=None
+    try:
+        health=call("/health")
+        if isinstance(health,dict) and isinstance(health.get("worker"),dict):
+            stage=health["worker"].get("stage")
+    except (urllib.error.HTTPError,OSError,ValueError):
+        pass
+    suffix=f" (worker: {stage})" if isinstance(stage,str) and stage else ""
+    print(f"DeepSeek Harness and bridge catalogs agree: four models configured{suffix}. This does not test individual replies.")
+    if not live:return
+    try:
+        reply=call("/v1/chat/completions",{"model":"deepseek-v4.1-flash","tool_choice":"none","messages":[{"role":"user","content":"Reply with only the number 899."}]})
+        match=reply["choices"][0]["message"]["content"].strip()=="899"
+    except urllib.error.HTTPError as e:raise SystemExit(f"Live request failed (HTTP {e.code}); local bridge is reachable.")
+    except (OSError,ValueError,KeyError,IndexError,TypeError):raise SystemExit("Live request did not return a usable answer.")
+    if not match: raise SystemExit("Live request returned an unexpected answer.")
+    print("Live DeepSeek reply verified through the bridge.")
+
+
+def doctor(with_t3=False, live=False, dsh=False):
+    if dsh:
+        return doctor_dsh(live)
     open_config=oc
     if with_t3:
         from opencode_cli import OPENCODE_ID, is_opencode_2
@@ -223,7 +283,7 @@ def installed_desktop(folder, names):
     return False
 
 
-def check_desktops(with_t3):
+def check_desktops(with_t3, with_dsh=False):
     missing=[]
     if installed_desktop("MultiTool",("MultiTool.exe",)):
         print("Found MultiTool Desktop. Sign in there before running the live check.",flush=True)
@@ -234,6 +294,13 @@ def check_desktops(with_t3):
             print("Found T3 Code Desktop.",flush=True)
         else:
             missing.append("Install T3 Code Desktop from https://t3.codes/download.")
+    if with_dsh:
+        if setup_dsh.dsh_installed():
+            print("Found DeepSeek Harness.",flush=True)
+        else:
+            missing.append("Install DeepSeek Harness from https://www.deepseek.com/en/download/ and run it once.")
+        if not targets["dsh_patch"].parent.is_dir():
+            missing.append(f"DeepSeek Harness profile '{dsh_profile}' was not found. Open DeepSeek Harness with that profile, then retry.")
     return missing
 
 
@@ -291,7 +358,7 @@ def open_widget():
 
 
 def main():
-    parser=argparse.ArgumentParser(description="Install MultiTool Relay for OpenCode and optionally T3 Code.")
+    parser=argparse.ArgumentParser(description="Install MultiTool Relay for OpenCode, T3 Code, or DeepSeek Harness.")
     operation=parser.add_mutually_exclusive_group()
     operation.add_argument("--rollback",action="store_true")
     operation.add_argument("--doctor",action="store_true")
@@ -301,25 +368,40 @@ def main():
     operation.add_argument("--uninstall",action="store_true")
     parser.add_argument("--live",action="store_true")
     parser.add_argument("--t3",action="store_true")
-    parser.add_argument("--target",choices=("opencode","t3","both"))
-    parser.add_argument("--purge",action="store_true",help="Remove the managed Relay runtime and T3 registration on uninstall")
+    parser.add_argument("--dsh",action="store_true",help="Use DeepSeek Harness as the client (install, doctor, or uninstall)")
+    parser.add_argument("--dsh-profile",default=setup_dsh.DEFAULT_PROFILE,help="DeepSeek Harness profile name (default: desktop)")
+    parser.add_argument("--target",choices=("opencode","t3","both","dsh"))
+    parser.add_argument("--purge",action="store_true",help="Remove the managed Relay runtime and client registration on uninstall")
     parser.add_argument("--opencode-binary",type=Path)
     args=parser.parse_args()
+    try:
+        configure_dsh(args.dsh_profile)
+    except ValueError as error:
+        parser.error(str(error))
     if args.live and not args.doctor: parser.error("--live requires --doctor.")
     if args.purge and not args.uninstall: parser.error("--purge requires --uninstall.")
     if args.target and (args.t3 or args.rollback or args.doctor or args.uninstall):
         parser.error("--target is only for installation and cannot be combined with --t3.")
+    if args.dsh and args.t3: parser.error("--dsh cannot be combined with --t3.")
+    if args.dsh and args.target and args.target!="dsh":
+        parser.error("--dsh cannot be combined with --target "+args.target+".")
+    if args.opencode_binary and (args.target=="dsh" or (args.dsh and not args.t3)):
+        parser.error("--opencode-binary is not used by DeepSeek Harness.")
     if args.opencode_binary and (not (args.t3 or args.target) or args.rollback or args.doctor or args.uninstall):
         parser.error("--opencode-binary requires an installation target.")
     if args.rollback:return rollback()
     if args.status:return show_status()
     if args.monitor:return open_monitor()
     if args.widget:return open_widget()
-    if args.doctor:return doctor(args.t3,args.live)
+    if args.doctor:return doctor(args.t3,args.live,dsh=args.dsh)
+    installing=not (args.uninstall or args.rollback or args.doctor or args.status or args.monitor or args.widget)
+    if args.dsh and installing and not args.target:
+        args.target="dsh"
+    is_dsh=args.dsh or args.target=="dsh"
     with_t3=args.t3 or args.target in ("t3","both")
     open_slot="t3_open" if args.target=="t3" else "open"
     if args.target:
-        missing=check_desktops(with_t3)
+        missing=check_desktops(with_t3, with_dsh=args.target=="dsh")
         if args.target in ("opencode","both"):
             from opencode_cli import resolve_opencode_cli
             try:
@@ -330,21 +412,28 @@ def main():
                 print(f"Found OpenCode 2 CLI: {args.opencode_binary}",flush=True)
         if missing:
             raise SystemExit("Installation prerequisites:\n"+"\n".join(missing)+"\nRelay configuration was not changed.")
-    o,oo=load(targets[open_slot]); m,mo=load(mt)
+    o,oo=(None,None) if is_dsh else load(targets[open_slot])
+    m,mo=load(mt)
     writes={}
-    expected={open_slot:oo,"multi":mo}
-    providers=o.setdefault("providers",{})
+    expected={"multi":mo}
+    if not is_dsh:
+        expected[open_slot]=oo
+    providers=None
+    if not is_dsh:
+        providers=o.setdefault("providers",{})
+        if not isinstance(providers,dict): raise SystemExit("Unsupported configuration types.")
     plugins=m.setdefault("plugin",[])
-    if not isinstance(providers,dict) or not isinstance(plugins,list): raise SystemExit("Unsupported configuration types.")
-    current=providers.get(provider_id)
+    if not isinstance(plugins,list): raise SystemExit("Unsupported configuration types.")
+    current=providers.get(provider_id) if providers is not None else None
     keyref=relay_key_ref()
     endpoint="http://127.0.0.1:37923/v1"
-    owned=owns_relay_provider(o)
+    owned=owns_relay_provider(o) if not is_dsh else False
     remove=args.uninstall
     levels={"deepseek-v4.1-flash":("low","medium","high","max"),"deepseek-v4-flash":("low","medium","high","max"),"gigachat-4":("high","low")}
-    if current is not None and not owned: raise SystemExit("Provider name collision; existing provider was not changed.")
+    if not is_dsh and current is not None and not owned:
+        raise SystemExit("Provider name collision; existing provider was not changed.")
     if args.purge: check_purge_root()
-    if with_t3 or args.purge:
+    if not is_dsh and (with_t3 or args.purge):
         from opencode_cli import OPENCODE_ID, opencode_provider
         settings,before=load(t3)
         instances=settings.get("providerInstances",{})
@@ -390,31 +479,40 @@ def main():
     # Keep the destination's overrides. When switching profiles, seed a new
     # destination from the other Relay-owned profile before any uninstall cache.
     saved_limits={}
-    if owned and isinstance(current.get("models"),dict):
-        saved_limits={name:model.get("limit") for name,model in current["models"].items() if isinstance(model,dict)}
-    else:
-        source_slot="open" if open_slot=="t3_open" else "t3_open"
-        if (not remove or with_t3) and targets[source_slot].is_file():
-            try:
-                source,raw=load(targets[source_slot])
-            except SystemExit:
-                # T3-only must not depend on parsing an unrelated OpenCode
-                # config. Never ignore a bad profile if we plan to remove it.
-                if source_slot in writes: raise
-            else:
-                if source_slot in writes: expected[source_slot]=raw
-                source_providers=source.get("providers")
-                prior=source_providers.get(provider_id) if isinstance(source_providers,dict) else None
-                prior_settings=prior.get("settings") if isinstance(prior,dict) else None
-                if (isinstance(prior_settings,dict) and prior_settings.get("baseURL")==endpoint
-                        and prior_settings.get("apiKey")==keyref and isinstance(prior.get("models"),dict)):
-                    saved_limits={name:model.get("limit") for name,model in prior["models"].items() if isinstance(model,dict)}
-        if not remove and not saved_limits:
-            saved_limits,_=load(targets["limits"])
+    if not is_dsh:
+        if owned and isinstance(current.get("models"),dict):
+            saved_limits={name:model.get("limit") for name,model in current["models"].items() if isinstance(model,dict)}
+        else:
+            source_slot="open" if open_slot=="t3_open" else "t3_open"
+            if (not remove or with_t3) and targets[source_slot].is_file():
+                try:
+                    source,raw=load(targets[source_slot])
+                except SystemExit:
+                    # T3-only must not depend on parsing an unrelated OpenCode
+                    # config. Never ignore a bad profile if we plan to remove it.
+                    if source_slot in writes: raise
+                else:
+                    if source_slot in writes: expected[source_slot]=raw
+                    source_providers=source.get("providers")
+                    prior=source_providers.get(provider_id) if isinstance(source_providers,dict) else None
+                    prior_settings=prior.get("settings") if isinstance(prior,dict) else None
+                    if (isinstance(prior_settings,dict) and prior_settings.get("baseURL")==endpoint
+                            and prior_settings.get("apiKey")==keyref and isinstance(prior.get("models"),dict)):
+                        saved_limits={name:model.get("limit") for name,model in prior["models"].items() if isinstance(model,dict)}
+            if not remove and not saved_limits:
+                saved_limits,_=load(targets["limits"])
     if remove:
         if saved_limits and not args.purge: writes["limits"]=encode(saved_limits)
-        providers.pop(provider_id,None)
-        if not providers:o.pop("providers",None)
+        if not is_dsh:
+            providers.pop(provider_id,None)
+            if not providers:o.pop("providers",None)
+        else:
+            for slot,edit in (("dsh_patch",setup_dsh.remove_provider),("dsh_creds",setup_dsh.remove_credential)):
+                raw=existing(targets[slot])
+                if raw is None: continue
+                expected[slot]=raw
+                updated=edit(raw.decode("utf-8-sig"))
+                writes[slot]=updated.encode("utf-8") if updated else None
         m["plugin"]=[p for p in plugins if p!=plugin_uri]
         if not m["plugin"]:m.pop("plugin",None)
     else:
@@ -434,27 +532,40 @@ def main():
         writes.update(work=encode({"permission":{"*":"deny"}}),
                       runtime=encode(runtime),enabled=existing(root/"enabled") or b"")
         if plugin_uri not in plugins:plugins.append(plugin_uri)
-        providers[provider_id]={
-          "name":"MultiTool Relay","package":"@opencode/ai/providers/openai-compatible",
-          "settings":{"baseURL":endpoint,"apiKey":keyref,"headers":{"X-Relay-Harness":"OpenCode"}},
-          "models":{m:{"name":n,"capabilities":{"tools":True,"input":["text","image","pdf"],"output":["text"],**({"reasoning":{"supported":True,"effort":list(levels[m])}} if m in levels else {})},"limit":{"context":V41_STOCK_CONTEXT if m==V41_MODEL else 65536,"output":8192}, "variants":[{"id":x,"headers":{"X-MultiTool-Variant":x}} for x in levels.get(m,())]} for m,n in [
-              ("deepseek-v4.1-flash","MultiTool DeepSeek V4.1 Flash"),
-              ("deepseek-v4-flash","MultiTool DeepSeek V4 Flash"), ("gigachat-4","MultiTool GigaChat 4"), ("gigachat-4-moa","MultiTool GigaChat 4 MoA")]}
-        }
-        for model,new_model in providers[provider_id]["models"].items():
-            limit=saved_limits.get(model)
-            # Run inside the installer transaction. Preserve any custom context,
-            # reserved output or explicit input limit; do not infer from size alone.
-            if model==V41_MODEL and limit==LEGACY_V41_LIMIT:
-                print(f"Updating the legacy DeepSeek V4.1 Flash context to {V41_STOCK_CONTEXT} tokens.",flush=True)
-                continue
-            if isinstance(limit,dict):
-                candidate={k:v for k,v in limit.items() if k in {"context","input","output"} and type(v) is int and v>0}
-                merged={**new_model["limit"],**candidate}
-                if merged["output"]<merged["context"] and merged.get("input",1)<=merged["context"]:
-                    new_model["limit"]=merged
+        if not is_dsh:
+            providers[provider_id]={
+              "name":"MultiTool Relay","package":"@opencode/ai/providers/openai-compatible",
+              "settings":{"baseURL":endpoint,"apiKey":keyref,"headers":{"X-Relay-Harness":"OpenCode"}},
+              "models":{m:{"name":n,"capabilities":{"tools":True,"input":["text","image","pdf"],"output":["text"],**({"reasoning":{"supported":True,"effort":list(levels[m])}} if m in levels else {})},"limit":{"context":V41_STOCK_CONTEXT if m==V41_MODEL else 65536,"output":8192}, "variants":[{"id":x,"headers":{"X-MultiTool-Variant":x}} for x in levels.get(m,())]} for m,n in [
+                  ("deepseek-v4.1-flash","MultiTool DeepSeek V4.1 Flash"),
+                  ("deepseek-v4-flash","MultiTool DeepSeek V4 Flash"), ("gigachat-4","MultiTool GigaChat 4"), ("gigachat-4-moa","MultiTool GigaChat 4 MoA")]}
+            }
+            for model,new_model in providers[provider_id]["models"].items():
+                limit=saved_limits.get(model)
+                # Run inside the installer transaction. Preserve any custom context,
+                # reserved output or explicit input limit; do not infer from size alone.
+                if model==V41_MODEL and limit==LEGACY_V41_LIMIT:
+                    print(f"Updating the legacy DeepSeek V4.1 Flash context to {V41_STOCK_CONTEXT} tokens.",flush=True)
+                    continue
+                if isinstance(limit,dict):
+                    candidate={k:v for k,v in limit.items() if k in {"context","input","output"} and type(v) is int and v>0}
+                    merged={**new_model["limit"],**candidate}
+                    if merged["output"]<merged["context"] and merged.get("input",1)<=merged["context"]:
+                        new_model["limit"]=merged
+        else:
+            patch_raw=existing(targets["dsh_patch"])
+            creds_raw=existing(targets["dsh_creds"])
+            expected["dsh_patch"]=patch_raw
+            expected["dsh_creds"]=creds_raw
+            patch_text=patch_raw.decode("utf-8-sig") if patch_raw is not None else ""
+            creds_text=creds_raw.decode("utf-8-sig") if creds_raw is not None else ""
+            local_key=(root/"local.key").read_text().strip()
+            patch_new=setup_dsh.upsert_provider(patch_text)
+            creds_new=setup_dsh.upsert_credential(creds_text,local_key)
+            writes["dsh_patch"]=patch_new.encode("utf-8") if patch_new else None
+            writes["dsh_creds"]=creds_new.encode("utf-8") if creds_new else None
     if remove:writes["enabled"]=None
-    elif open_slot=="t3_open":
+    elif not is_dsh and open_slot=="t3_open":
         # A T3-private installation can coexist with a previously registered
         # desktop provider. Do not register or rewrite an unrelated profile.
         try:
@@ -469,12 +580,19 @@ def main():
                     model["limit"]={**LEGACY_V41_LIMIT,"context":V41_STOCK_CONTEXT}
                     writes["open"]=encode(secondary)
                     expected["open"]=secondary_raw
-    writes[open_slot]=encode(o) if o or oo is not None else None
+    if not is_dsh:
+        writes[open_slot]=encode(o) if o or oo is not None else None
     writes["multi"]=encode(m) if m or mo is not None else None
     install_transaction(writes,expected)
     if remove:
         if args.purge: purge_runtime()
-        print("Unregistered. Restart MultiTool and reopen the client that uses Relay.")
+        if is_dsh:
+            print("Unregistered. Restart MultiTool and reopen DeepSeek Harness.")
+        else:
+            print("Unregistered. Restart MultiTool and reopen the client that uses Relay.")
+    elif is_dsh:
+        print("Installed for DeepSeek Harness. Restart MultiTool, then reopen DeepSeek Harness or start a new session.")
+        print("Check the installation with install.ps1 -DSH -Doctor.")
     elif with_t3:
         if migrate_legacy:
             print("Disabled the old direct ACP entry. Old T3 threads are still available; select a Relay OpenCode model for new work.")

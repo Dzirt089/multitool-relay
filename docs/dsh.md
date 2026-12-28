@@ -1,0 +1,142 @@
+# MultiTool Relay · DeepSeek Harness (DSH)
+
+DSH подключается к Relay как обычный OpenAI-совместимый провайдер
+`multitool-relay`. Отдельный ключ API не нужен: используется локальный ключ
+моста и ваш вход в MultiTool Desktop.
+
+## Установка через EXE (рекомендуется)
+
+1. Скачайте `MultiTool-Relay-Setup.exe` и файл `.sha256` из
+   [Releases](https://github.com/Dzirt089/multitool-relay/releases/latest).
+2. Установите [DeepSeek Harness](https://www.deepseek.com/en/harness), один раз
+   запустите его и закройте. При первом запуске создаётся профиль `desktop`.
+3. Полностью закройте MultiTool, OpenCode, T3 Code и DeepSeek Harness,
+   включая значки в трее.
+4. Запустите `MultiTool-Relay-Setup.exe`, отметьте **DeepSeek Harness** и
+   нажмите **«Установить»** (или **«Обновить»**). OpenCode и T3 Code не
+   требуются.
+5. Дождитесь сообщения об успешной установке, полностью перезапустите
+   MultiTool Desktop и откройте DeepSeek Harness.
+6. В настройках модели DeepSeek Harness выберите провайдера
+   **MultiTool Relay** и модель **MultiTool DeepSeek V4.1 Flash**.
+7. Отправьте: «Ответь только числом: 17 + 25. Не используй инструменты».
+   Ответ `42` подтвердит подключение. Это настоящий запрос и он расходует
+   лимит MultiTool.
+
+Проверка без расхода лимита после установки:
+
+```powershell
+cd D:\Harness\Прочее\multitool-relay
+.\install.cmd -DSH -Doctor
+```
+
+## Требования
+
+- MultiTool Desktop установлен и выполнен вход в аккаунт.
+- DeepSeek Harness установлен (проверено на 0.4.0-rc.1) и хотя бы раз запущен,
+  чтобы существовал профиль `desktop` (или другой выбранный профиль).
+- Для установки из исходников — 64-битный Python 3.11–3.14 с pip.
+
+OpenCode и T3 Code для этого режима **не нужны**.
+
+## Установка из исходников
+
+Если EXE-установщик не используется, закройте DeepSeek Harness и выполните в
+корне репозитория Relay:
+
+```powershell
+.\install.cmd -Target DSH
+```
+
+Другое имя профиля DSH:
+
+```powershell
+.\install.cmd -Target DSH -DshProfile web
+```
+
+Установщик:
+
+1. копирует runtime Relay в `%LOCALAPPDATA%\MultiToolOpenCodeBridgeGlobal`;
+2. регистрирует плагин `worker.mjs` в `%USERPROFILE%\.config\gigatool\opencode.json`;
+3. создаёт локальный ключ `local.key` (если его ещё нет);
+4. добавляет провайдера `multitool-relay` в
+   `%USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml`;
+5. сохраняет ключ под именем `MULTITOOL_RELAY_KEY` в
+   `%USERPROFILE%\.dsh\.credentials.yaml` (в конфиге хранится только ссылка).
+
+Затем **полностью перезапустите MultiTool Desktop** (не сворачивайте, а
+закройте и откройте снова) и откройте DeepSeek Harness. Плагин загружается
+при старте MultiTool и сам поднимает локальный мост на `127.0.0.1:37923`.
+
+## Первый запрос
+
+В DeepSeek Harness откройте нужный workspace, выберите в настройках модели
+провайдера **MultiTool Relay** и модель **MultiTool DeepSeek V4.1 Flash**
+(или другую из четырёх). Отправьте короткий запрос без инструментов:
+
+> Ответь только числом: 17 + 25. Не используй инструменты.
+
+Ответ `42` подтверждает, что запрос прошёл через Relay. Это реальный запрос и
+он расходует лимит MultiTool.
+
+## Что настраивается
+
+| Поле | Значение |
+|---|---|
+| Provider id | `multitool-relay` |
+| API | OpenAI Chat Completions (`openai-completions`) |
+| Base URL | `http://127.0.0.1:37923/v1` |
+| Credential ref | `MULTITOOL_RELAY_KEY` |
+| Модели | `deepseek-v4.1-flash`, `deepseek-v4-flash`, `gigachat-4`, `gigachat-4-moa` |
+| Контекст | 512000 у `deepseek-v4.1-flash`, 65536 у остальных |
+| Максимум ответа | 8192 токена |
+
+## Проверка
+
+Без расхода лимита:
+
+```powershell
+.\install.cmd -DSH -Doctor
+dsh --dump-config | Select-String 'multitool-relay|deepseek-v4.1-flash'
+```
+
+`-Doctor` проверяет регистрацию плагина, наличие провайдера в профиле DSH,
+совпадение ключа в `.credentials.yaml` с `local.key` и каталог `/v1/models`
+моста. `-Live` отправляет реальный короткий запрос и расходует лимит:
+
+```powershell
+.\install.cmd -DSH -Doctor -Live
+```
+
+Состояние моста в любой момент: `.\install.cmd -Status`.
+
+## Ограничения
+
+- Relay не реализует `/v1/responses`; DSH использует `openai-completions`.
+- Ответы с вызовом инструментов Relay буферизует до проверки аргументов, а
+  не стримит по токенам. Обычный текст стримится.
+- Текст рассуждений модели Relay не возвращает в OpenAI-ответе, поэтому
+  `reasoningEfforts` для маршрута отключён.
+- Relay принимает не более 128 инструментов и имена инструментов до 64
+  символов. Если MCP-каталог DSH больше, запрос может получить ошибку 400 —
+  отключите лишние MCP-серверы или включите для них `toolLoading: on-demand`.
+- Уровень `X-MultiTool-Variant` Relay берёт из HTTP-заголовка; в DSH его можно
+  задать только на отдельном маршруте через `headers`, а не полем
+  `reasoning_effort`.
+- Мост принимает до 4 запросов в очереди и выполняет до 2 одновременно.
+- Это локальный интерфейс. Не открывайте порт 37923 наружу и не передавайте
+  `local.key`.
+
+## Обновление, откат и удаление
+
+Повторите `.\install.cmd -Target DSH` для обновления.
+
+```powershell
+.\install.cmd -DSH -Rollback    # откатить последнюю установку
+.\install.cmd -DSH -Uninstall   # убрать провайдер DSH и плагин
+.\install.cmd -DSH -Uninstall -Purge  # плюс удалить runtime Relay
+```
+
+Откат восстанавливает `cordis.patch.yml`, `.credentials.yaml` и
+`~/.config/gigatool/opencode.json` из журнала установщика. После отката или
+удаления перезапустите MultiTool и DeepSeek Harness.

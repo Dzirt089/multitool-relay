@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.18
+
+- Add DeepSeek Harness (DSH) support: source installer target `DSH`, provider `multitool-relay` in the `desktop` profile, credential reference `MULTITOOL_RELAY_KEY`, and `-DSH -Doctor` diagnostics.
+- The Windows Setup wizard now offers **DeepSeek Harness** as a separate option that does not require OpenCode or T3 Code.
+- Update repository and release links for the published fork `Dzirt089/multitool-relay`.
+
 ## 0.1.0-beta.17
 
 - Hide quota rings for providers without a supported CLI. In the quota panel, offer an optional official CLI guide only when the matching desktop app is installed. Keep transient read errors separate from missing CLI and zero remaining quota.

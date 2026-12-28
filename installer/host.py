@@ -10,6 +10,18 @@ import opencode_cli as cli
 def status(label,**data):
     print('RELAY:'+json.dumps(dict(label=label,**data),ensure_ascii=True),flush=True)
 
+def dsh_registered():
+    if not (relay.root/'enabled').is_file(): return False
+    try:
+        patch=relay.targets['dsh_patch']; creds=relay.targets['dsh_creds']; key_file=relay.root/'local.key'
+        if not (patch.is_file() and creds.is_file() and key_file.is_file()): return False
+        key=key_file.read_text(encoding='ascii').strip()
+        return (relay.setup_dsh.provider_present(patch.read_text(encoding='utf-8-sig')) and
+                relay.setup_dsh.credential_present(creds.read_text(encoding='utf-8-sig'),key))
+    except (OSError,UnicodeError,ValueError):
+        return False
+
+
 def installed_target():
     """Offer the current Relay registration on upgrade, not all installed apps."""
     if not (relay.root/'enabled').is_file():
@@ -40,7 +52,8 @@ def installed_target():
         if not overrides and global_relay:
             return 'both'
         return None
-    return 'opencode' if global_relay else None
+    if global_relay: return 'opencode'
+    return 'dsh' if dsh_registered() else None
 
 
 def detect():
@@ -48,8 +61,11 @@ def detect():
     desktop=relay.installed_desktop("ai.opencode.desktop",("OpenCode.exe","OpenCode Desktop.exe"))
     have_cli=any(p.is_file() for p in cli.desktop_cli_candidates()) or bool(shutil.which('opencode.exe') or shutil.which('opencode-cli.exe') or shutil.which('opencode2.exe'))
     cached=relay.root/'tools'/('opencode-'+cli.VERSION)/'opencode.exe'
+    dsh_installed=relay.setup_dsh.dsh_installed()
+    dsh_profile=relay.targets['dsh_patch'].parent.is_dir()
     return dict(multi=relay.installed_desktop("MultiTool",("MultiTool.exe",)),t3=t3,desktop=desktop,
                 cli=have_cli,cached=cached.is_file() and cli.sha256(cached)==cli.CLI_SHA256,
+                dsh=dsh_installed and dsh_profile,dsh_installed=dsh_installed,dsh_profile=dsh_profile,
                 installed=(relay.root/'enabled').is_file(),backup=relay.rollback_path.is_file(),exists=relay.root.exists(),
                 guide=(HERE/'relay-windows-guide.html').is_file(),target=installed_target())
 
@@ -125,12 +141,13 @@ def check_health(py,root,env):
 
 
 def install(mode,binary=None):
-    if mode not in ('opencode','t3','both'):raise SystemExit('Unknown target.')
+    if mode not in ('opencode','t3','both','dsh'):raise SystemExit('Unknown target.')
+    if mode=='dsh' and binary:raise SystemExit('DeepSeek Harness does not use an OpenCode CLI.')
     if relay.root.exists():relay.check_purge_root()
     status('dependencies')
     if not binary:
-        missing=relay.check_desktops(mode in ('both','t3'))
-        if mode!='t3':
+        missing=relay.check_desktops(mode in ('both','t3'),with_dsh=(mode=='dsh'))
+        if mode in ('opencode','both'):
             try:binary=str(cli.resolve_opencode_cli(relay.root,allow_download=False))
             except SystemExit as exc:missing.append(str(exc))
         if missing:raise SystemExit('\n'.join(missing))
@@ -153,16 +170,30 @@ def configure(mode,binary=None):
     if binary:args.extend(['--opencode-binary',binary])
     run_relay(*args)
     status('validate')
-    config=relay.targets['t3_open'] if mode=='t3' else relay.oc
-    provider=relay.load(config)[0]['providers'][relay.provider_id]
     runtime,_=relay.load(relay.targets['runtime'])
     names={'deepseek-v4.1-flash','deepseek-v4-flash','gigachat-4','gigachat-4-moa'}
-    if (provider['settings'].get('apiKey')!=relay.relay_key_ref() or set(provider['models'])!=names or
-          relay.plugin_uri not in relay.load(relay.mt)[0].get('plugin',[]) or
-          runtime['python']!=sys.executable or not (relay.root/'enabled').is_file() or
-          not (relay.root/'local.key').read_text(encoding='ascii').strip() or not all((HERE/n).read_bytes()==(relay.root/n).read_bytes() for n in relay.modules)):
-        raise SystemExit('Relay files do not match the requested setup. Use rollback before trying again.')
-    if mode!='opencode':
+    key_file=relay.root/'local.key'
+    common=(relay.plugin_uri in relay.load(relay.mt)[0].get('plugin',[]) and
+            runtime['python']==sys.executable and (relay.root/'enabled').is_file() and
+            key_file.is_file() and bool(key_file.read_text(encoding='ascii').strip()) and
+            all((HERE/n).read_bytes()==(relay.root/n).read_bytes() for n in relay.modules))
+    if mode=='dsh':
+        patch=relay.targets['dsh_patch']; creds=relay.targets['dsh_creds']
+        if not (patch.is_file() and creds.is_file()): raise SystemExit('DeepSeek Harness configuration files were not created.')
+        key=key_file.read_text(encoding='ascii').strip()
+        patch_text=patch.read_text(encoding='utf-8-sig')
+        creds_text=creds.read_text(encoding='utf-8-sig')
+        if not (common and relay.setup_dsh.provider_present(patch_text) and
+                relay.setup_dsh.credential_present(creds_text,key) and
+                all(model_id in patch_text for model_id,_,_,_ in relay.setup_dsh.MODELS)):
+            raise SystemExit('Relay files do not match the requested setup. Use rollback before trying again.')
+        config=patch
+    else:
+        config=relay.targets['t3_open'] if mode=='t3' else relay.oc
+        provider=relay.load(config)[0]['providers'][relay.provider_id]
+        if (not common or provider['settings'].get('apiKey')!=relay.relay_key_ref() or set(provider['models'])!=names):
+            raise SystemExit('Relay files do not match the requested setup. Use rollback before trying again.')
+    if mode in ('t3','both'):
         entry=relay.load(relay.t3)[0]['providerInstances'][cli.OPENCODE_ID]
         variables={item['name']:item.get('value') for item in entry.get('environment',[])}
         if (not entry['enabled'] or entry['driver']!='opencode' or
@@ -170,6 +201,23 @@ def configure(mode,binary=None):
                (mode=='t3' and variables.get('OPENCODE_CONFIG')!=str(config))):
             raise SystemExit('T3 configuration did not pass verification.')
     status('verified',target=mode)
+
+
+def disable():
+    if installed_target()=='dsh':
+        run_relay('--dsh','--uninstall')
+        return
+    run_relay('--t3','--uninstall')
+    if dsh_registered():
+        run_relay('--dsh','--uninstall')
+
+
+def purge():
+    if dsh_registered():
+        run_relay('--uninstall')
+        run_relay('--dsh','--uninstall','--purge')
+    else:
+        run_relay('--uninstall','--purge')
 
 def self_test():
     # Dedicated child environments. No live MultiTool, desktop profiles, registry or shortcuts.
@@ -185,10 +233,16 @@ def self_test():
         oc.parent.mkdir(parents=True)
         orig=b'{"providers":{"untouched":{"name":"Other"}}}'
         oc.write_bytes(orig)
-        for rel in ('MultiTool/MultiTool.exe','t3code/T3 Code (Beta).exe'):
+        for rel in ('MultiTool/MultiTool.exe','t3code/T3 Code (Beta).exe','DeepSeek Harness/DeepSeek Harness.exe'):
             app=local/'Programs'/rel
             app.parent.mkdir(parents=True)
             app.touch()
+        dsh_profile=home/'.dsh'/'profiles'/'desktop'
+        dsh_profile.mkdir(parents=True)
+        dsh_patch=dsh_profile/'cordis.patch.yml'
+        dsh_creds=home/'.dsh'/'.credentials.yaml'
+        dsh_patch.write_text("# user patch\n- id: agent-default-model\n  config:\n    provider: provod\n",encoding='utf-8')
+        dsh_creds.write_text("version: 1\n\nrefs:\n  PROVOD_API_KEY: test-secret\n",encoding='utf-8')
         binary=home/'OpenCode Test.cmd'
         binary.write_text('@echo opencode v2.5.1\n',encoding='ascii')
         def check(*args):
@@ -259,7 +313,25 @@ def self_test():
         check_health(py,root,env)
         check('purge')
         if root.exists() or json.loads(oc.read_bytes())!=json.loads(orig):raise RuntimeError('Purge left managed files or changed an unrelated provider')
-        status('selftest',ok=True,python='3.14.11',targets=['t3','both','opencode'],repair=True,rollback=True,disable=True,purge=True,bridgeImports=True,health=True,sideBySideABI=True,contextMigration=True)
+        open_before=oc.read_bytes()
+        check('install','dsh')
+        key=(root/'local.key').read_text(encoding='ascii').strip()
+        if (not relay.setup_dsh.provider_present(dsh_patch.read_text(encoding='utf-8-sig')) or
+                not relay.setup_dsh.credential_present(dsh_creds.read_text(encoding='utf-8-sig'),key)):
+            raise RuntimeError('DSH installation did not write the provider or credential')
+        if oc.read_bytes()!=open_before:raise RuntimeError('DSH installation changed the OpenCode profile')
+        probe('dsh')
+        check('disable')
+        if ((root/'enabled').exists() or relay.setup_dsh.provider_present(dsh_patch.read_text(encoding='utf-8-sig')) or
+                'MULTITOOL_RELAY_KEY' in dsh_creds.read_text(encoding='utf-8-sig') or
+                'PROVOD_API_KEY: test-secret' not in dsh_creds.read_text(encoding='utf-8-sig')):
+            raise RuntimeError('DSH disable did not remove only Relay records')
+        check('install','dsh')
+        check('purge')
+        if (root.exists() or relay.setup_dsh.provider_present(dsh_patch.read_text(encoding='utf-8-sig')) or
+                'MULTITOOL_RELAY_KEY' in dsh_creds.read_text(encoding='utf-8-sig')):
+            raise RuntimeError('DSH purge left Relay files or configuration')
+        status('selftest',ok=True,python='3.14.11',targets=['t3','both','opencode','dsh'],dsh=True,repair=True,rollback=True,disable=True,purge=True,bridgeImports=True,health=True,sideBySideABI=True,contextMigration=True)
 
 def main(argv):
     mode=argv[0]
@@ -267,9 +339,9 @@ def main(argv):
     elif mode=='selftest':self_test()
     elif mode=='install':return install(*argv[1:])
     elif mode=='configure':configure(*argv[1:])
-    elif mode=='disable':run_relay('--t3','--uninstall')
+    elif mode=='disable':disable()
     elif mode=='rollback':run_relay('--rollback')
-    elif mode=='purge':run_relay('--uninstall','--purge')
+    elif mode=='purge':purge()
     else:raise SystemExit('Unsupported setup mode.')
 
 if __name__=='__main__':
