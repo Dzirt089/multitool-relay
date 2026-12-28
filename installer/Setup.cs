@@ -27,8 +27,8 @@ using Proc=System.Diagnostics.Process;
 [assembly:AssemblyProduct("MultiTool Relay")]
 [assembly:AssemblyDescription("Personal installation and maintenance for MultiTool Relay")]
 [assembly:AssemblyVersion("1.0.0.0")]
-[assembly:AssemblyFileVersion("0.1.0.20")]
-[assembly:AssemblyInformationalVersion("0.1.0-beta.20")]
+[assembly:AssemblyFileVersion("0.1.0.21")]
+[assembly:AssemblyInformationalVersion("0.1.0-beta.21")]
 
 internal sealed partial class Setup {
     static readonly Assembly App=Assembly.GetExecutingAssembly();
@@ -633,7 +633,10 @@ internal sealed partial class Setup {
             string current=TagOf(oldImage),next=TagOf(App);
             if(!Later(next,current))return 5;
             byte[] pin=Resource("UpdatePublic.xml");
-            Require(Hash(ResourceBytes(oldImage,"UpdatePublic.xml",4096))==Hash(pin));
+            // A fork can rotate its release key. When a manually launched newer
+            // installer trusts a different pin, use the ordinary full install
+            // path instead of a signed widget-only update.
+            if(Hash(ResourceBytes(oldImage,"UpdatePublic.xml",4096))!=Hash(pin))return 5;
             var oldBundle=new Bundle(oldImage);
             var newBundle=new Bundle(App);
             if(!oldBundle.SameDependencies(newBundle) || !Unmodified(oldBundle))return 5;

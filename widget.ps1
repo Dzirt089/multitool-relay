@@ -1336,7 +1336,7 @@ namespace MultiToolRelayWidget
             mini=Stack(true);mini.Height=39;mini.Cursor=Cursors.Hand;
             body.Children.Add(mini);
         }
-        private static readonly string[] CompactClients={"OpenCode","T3"};
+        private static readonly string[] CompactClients={"OpenCode","T3","DeepSeek"};
         private Dictionary<string,int> ClientSignals(List<Dictionary<string,object>> sessions)
         {
             var signals=new Dictionary<string,int>();
@@ -2400,8 +2400,9 @@ namespace MultiToolRelayWidget
                 }
                 bool searchAll=searching && filter.Trim()!="";
                 if(page==2?!muted:muted || !searchAll && (page==1?!inNews:active))continue;
-                if(filter=="@OpenCode" || filter=="@T3"){
-                    if(filter!="@"+GetStr(item,"client",""))continue;
+                if(filter=="@OpenCode" || filter=="@T3" || filter=="@DeepSeek" || filter=="@DSH"){
+                    string wanted=filter=="@DSH"?"DeepSeek":filter.Substring(1);
+                    if(wanted!=GetStr(item,"client",""))continue;
                 } else if((TitleOf(item)+" "+GetStr(item,"path","")+" "+GetStr(item,"client","")+" "+GetStr(item,"model","")).IndexOf(filter.Trim(),StringComparison.OrdinalIgnoreCase)<0)continue;
                 TextBlock desc;
                 if(livePreviews.TryGetValue(Identity(item),out desc) && desc.Text!=Preview(item))desc.Text=Preview(item);
@@ -2499,7 +2500,7 @@ namespace MultiToolRelayWidget
 
         // Unpackaged widgets can read public release tags only. Only an installed
         // matching Setup can verify signed manifests or change the installation.
-        private const string WidgetVersion="0.1.0-beta.20";
+        private const string WidgetVersion="0.1.0-beta.21";
         private const string ReleasePage="https://github.com/Dzirt089/multitool-relay/releases";
         private volatile bool autoUpdate;
         private bool notifyUpdates=true, supportsUpdates, checkingUpdate;
@@ -3929,7 +3930,7 @@ namespace MultiToolRelayWidget
                 GetStr(session,"path","")!=GetStr(focused,"path",""))return;
             var data=result==null || result.ContainsKey("error")?null:GetDict(result,"context");
             string client=GetStr(session,"client","");
-            string source=client=="OpenCode"?"OpenCode":client=="T3"?"T3/OpenCode":null;
+            string source=client=="OpenCode"?"OpenCode":client=="T3"?"T3/OpenCode":client=="DeepSeek"?"DeepSeek":null;
             if(source==null || GetStr(data,"source","")!=source)data=null;
             int? used=MeasuredCount(data,"used",0),limit=MeasuredCount(data,"limit",1);
             bool measured=used.HasValue && limit.HasValue;
@@ -5645,6 +5646,7 @@ namespace MultiToolRelayWidget
             string client=GetStr(item,"client","");
             try {
                 if(client=="OpenCode"){OpenSessionLink(OpenCodeLink(id));return;}
+                if(client=="DeepSeek"){JumpNotice("Открыть DeepSeek Harness можно в окне приложения","Open DeepSeek Harness from its own window");return;}
                 if(client!="T3")throw new InvalidDataException();
                 if(!T3ProtocolAvailable()){
                     JumpNotice("Переход в T3 недоступен: Windows не видит приложение","T3 link is unavailable: Windows cannot find the app");

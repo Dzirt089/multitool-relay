@@ -14,6 +14,15 @@ def oc(sid="ses_a", path="C:/example", **kwargs):
                 location={"directory":path}, **kwargs)
 
 
+def dsh_session(folder, sid, records):
+    from pathlib import Path
+    path = Path(folder) / "sessions" / "project" / sid / "session.v4.jsonl.zstd"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = "\n".join(json.dumps(x, ensure_ascii=False) for x in records).encode("utf-8")
+    path.write_bytes(r._zstd.compress(data))
+    return path
+
+
 class SessionTests(unittest.TestCase):
     def test_clean_bundled_cli_without_roaming_or_path(self):
         from pathlib import Path
@@ -208,7 +217,8 @@ class SessionTests(unittest.TestCase):
         def row(client,sid,state):
             return dict(client=client,id=sid,path="same",state=state,updated=0)
         with patch.object(r,"t3_list",return_value=([row("T3","thread","idle")],[],{"mirror"})), \
-             patch.object(r,"oc_list",return_value=([row("OpenCode","mirror","idle"),row("OpenCode","review","ask")],[],set())):
+             patch.object(r,"oc_list",return_value=([row("OpenCode","mirror","idle"),row("OpenCode","review","ask")],[],set())), \
+             patch.object(r,"dsh_list",return_value=([],[],set())):
             self.assertEqual([s["id"] for s in r.board()["sessions"]],["review","thread"])
 
     def test_running_older_thread_and_stale_timestamps(self):
@@ -250,11 +260,72 @@ class SessionTests(unittest.TestCase):
 
     def test_partial_response(self):
         with patch.object(r,"t3_list",side_effect=sqlite3.OperationalError()), \
+             patch.object(r,"dsh_list",return_value=([],[],set())), \
              patch.object(r,"api",side_effect=lambda p:[oc()] if "limit" in p else None):
             result=r.board()
             self.assertEqual(result["issues"],["T3"])
             self.assertIn("OpenCode:activity",result["warnings"])
             self.assertEqual(len(result["sessions"]),1)
+
+    def test_missing_clients_are_not_issues(self):
+        with patch.object(r,"t3_list",side_effect=r.NotInstalled("T3")), \
+             patch.object(r,"oc_list",side_effect=r.NotInstalled("OpenCode")), \
+             patch.object(r,"dsh_list",return_value=([],[],set())):
+            result=r.board()
+            self.assertEqual((result["issues"],result["warnings"],result["sessions"]),([],[],[]))
+
+    def test_missing_t3_database_is_not_installed(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(r,"T3",r.Path(root)):
+            with self.assertRaises(r.NotInstalled):
+                r.t3_list()
+
+    @unittest.skipIf(r._zstd is None, "zstd unavailable")
+    def test_dsh_session_states_and_transcript(self):
+        sid="session-11111111-2222-3333-4444-555555555555"
+        base=[
+            dict(type="session", version=4, id=sid, createdAt=1, cwd="D:/work", delegationDepth=0),
+            dict(type="model/selection", seq=1, time=100,
+                 data=dict(provider="multitool-relay", model="deepseek-v4.1-flash")),
+            dict(type="turn/start", seq=2, time=200, data=dict(turn=1)),
+            dict(type="user/message", seq=3, time=201, data=dict(content=[dict(type="text", text="hello")])),
+            dict(type="assistant/message", seq=4, time=250,
+                 data=dict(message=dict(role="assistant", content=[dict(type="text", text="working")]),
+                           usage=dict(inputTokens=10, outputTokens=5, totalTokens=15))),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            from pathlib import Path
+            home=Path(folder)
+            dsh_session(home, sid, base)
+            dsh_session(home, "child-uuid", [dict(type="session", version=4, id="child-uuid",
+                                                   createdAt=1, cwd="D:/work", parentSession=sid)])
+            with patch.object(r,"DSH",home):
+                rows, projects, refs=r.dsh_list()
+                self.assertEqual([x["id"] for x in rows],[sid])
+                item=rows[0]
+                self.assertEqual((item["client"],item["state"],item["started"],item["ended"]),
+                                 (r.DSH_CLIENT,"running",200,0))
+                self.assertEqual((item["title"],item["model"],item["provider"],item["path"]),
+                                 ("hello","deepseek-v4.1-flash","multitool-relay","D:/work"))
+                self.assertEqual(item["preview"],"working")
+                self.assertEqual(projects,["D:/work"])
+                data=r.transcript("DeepSeek", sid)
+                self.assertEqual([(m["role"],m["text"]) for m in data["messages"]],
+                                 [("user","hello"),("assistant","working")])
+                self.assertEqual(data["messages"][1]["usage"],
+                                 dict(prompt_tokens=10,completion_tokens=5,total_tokens=15))
+                self.assertEqual(data["context"]["used"],15)
+                done=base+[dict(type="turn/end", seq=5, time=300,
+                                data=dict(turn=1, reason=dict(kind="completed")))]
+                dsh_session(home, sid, done)
+                item=r.dsh_list()[0][0]
+                self.assertEqual((item["state"],item["started"],item["ended"],item["updated"]),
+                                 ("done",200,300,300))
+                failed=[done[0], done[1], dict(type="turn/start",seq=2,time=400,data=dict(turn=2)),
+                        dict(type="turn/end",seq=3,time=500,
+                             data=dict(turn=2,reason=dict(kind="error",message="boom")))]
+                dsh_session(home, sid, failed)
+                item=r.dsh_list()[0][0]
+                self.assertEqual((item["state"],item["preview"]),("failed","boom"))
 
     def test_transcript_order(self):
         rows=[{"type":"idle"},{"type":"assistant","content":[{"type":"text","text":"reply"}]},

@@ -18,14 +18,25 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent
 T3 = Path(os.environ.get("T3CODE_HOME", Path.home() / ".t3"))
+DSH = Path(os.environ.get("DSH_HOME", Path.home() / ".dsh"))
+DSH_CLIENT = "DeepSeek"
 PROVIDER = "multitool-local"
 PREFIX = "orchestration_v2_projection_"
-CLIENTS = ("T3", "OpenCode")
+CLIENTS = ("T3", "OpenCode", DSH_CLIENT)
 DEADLINE = None
+
+try:
+    import compression.zstd as _zstd
+except ImportError:
+    _zstd = None
 
 
 class StaleRequest(ValueError):
     """The permission is no longer the request that the user reviewed."""
+
+
+class NotInstalled(Exception):
+    """The optional client application is not installed on this computer."""
 
 
 def _local_path(path):
@@ -329,6 +340,8 @@ def _kompik_t3_list(warnings):
 
 def t3_list(warnings=None, *, metadata_only=False):
     warnings = warnings if warnings is not None else []
+    if not (T3 / "userdata/statev2.sqlite").is_file():
+        raise NotInstalled("T3")
     if metadata_only:
         return _kompik_t3_list(warnings)
     db = database()
@@ -453,10 +466,15 @@ def oc_list(warnings=None, *, include_native=False):
             active = api("session/active")
             if not isinstance(active, dict):
                 raise ValueError("invalid active list")
+        except FileNotFoundError:
+            raise NotInstalled("OpenCode") from None
         except Exception:
             active = None
             warnings.append("OpenCode:activity")
-        items = recent.result()
+        try:
+            items = recent.result()
+        except FileNotFoundError:
+            raise NotInstalled("OpenCode") from None
         # Older sessions can resume without appearing in the recent page.
         if not isinstance(items,list):
             raise ValueError("invalid recent session list")
@@ -507,20 +525,247 @@ def oc_list(warnings=None, *, include_native=False):
     return sessions, list(dict.fromkeys(s["path"] for s in sessions if s["path"])), set()
 
 
+def _dsh_one_line(value, limit=200):
+    return " ".join(str(value).split())[:limit]
+
+
+def _dsh_text(content):
+    if isinstance(content, str):
+        return content if content.strip() else ""
+    if not isinstance(content, list):
+        return ""
+    out = []
+    for part in content:
+        if not isinstance(part, dict) or part.get("type") != "text":
+            continue
+        text = part.get("text")
+        if isinstance(text, str) and text.strip():
+            out.append(text)
+    return "\n".join(out)
+
+
+def _dsh_files():
+    base = DSH / "sessions"
+    if not _local_path(DSH) or not base.is_dir():
+        return []
+    files = []
+    try:
+        for project in base.iterdir():
+            if not project.is_dir() or project.is_symlink():
+                continue
+            for folder in project.iterdir():
+                if not folder.is_dir() or folder.is_symlink():
+                    continue
+                path = folder / "session.v4.jsonl.zstd"
+                if path.is_file() and not path.is_symlink():
+                    files.append(path)
+    except OSError:
+        return []
+    def modified(path):
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0
+    files.sort(key=modified, reverse=True)
+    return files
+
+
+def _dsh_parse(path, transcript=False):
+    from collections import deque
+    messages = deque(maxlen=24) if transcript else None
+    session = None
+    title = first_user = model = provider = variant = ""
+    updated = started = ended = 0
+    current_turn = reason = None
+    last_assistant = ""
+    usage_total = None
+    pending = {}
+    with _zstd.ZstdFile(path, "rb") as stream:
+        for raw in stream:
+            try:
+                record = json.loads(raw.decode("utf-8-sig"))
+            except (ValueError, UnicodeError):
+                continue
+            if not isinstance(record, dict):
+                continue
+            kind = record.get("type")
+            stamp = record.get("time")
+            if type(stamp) is int and stamp > updated:
+                updated = stamp
+            if kind == "session":
+                if session is not None:
+                    continue
+                sid = record.get("id")
+                # Delegated subagent transcripts are not top-level chats.
+                if (not isinstance(sid, str) or record.get("parentSession")
+                        or record.get("delegationDepth")):
+                    return None
+                session = record
+                continue
+            if session is None:
+                continue
+            data = record.get("data") if isinstance(record.get("data"), dict) else {}
+            if kind == "session/title":
+                value = data.get("title")
+                if isinstance(value, str) and value.strip():
+                    title = value.strip()
+            elif kind == "model/selection":
+                value = data.get("model")
+                if isinstance(value, str) and value.strip():
+                    model = value.strip()
+                    if isinstance(data.get("provider"), str):
+                        provider = data["provider"]
+                    variant = data.get("reasoningEffort") if isinstance(data.get("reasoningEffort"), str) else ""
+            elif kind == "turn/start":
+                current_turn = data.get("turn")
+                started = stamp if type(stamp) is int else 0
+                ended = 0
+                reason = None
+                last_assistant = ""
+            elif kind == "turn/end":
+                current_turn = None
+                ended = stamp if type(stamp) is int else 0
+                value = data.get("reason")
+                reason = value if isinstance(value, dict) else {"kind": "completed"}
+            elif kind == "user/message":
+                text = _dsh_text(data.get("content")).strip()
+                if text:
+                    if not first_user:
+                        first_user = text
+                    if transcript:
+                        messages.append(dict(role="user", text=text))
+            elif kind == "assistant/message":
+                message = data.get("message")
+                if isinstance(message, dict):
+                    text = _dsh_text(message.get("content")).strip()
+                    if text:
+                        last_assistant = text
+                        usage = data.get("usage")
+                        usage_ok = False
+                        if isinstance(usage, dict):
+                            prompt = usage.get("inputTokens")
+                            completion = usage.get("outputTokens")
+                            total = usage.get("totalTokens")
+                            if (type(prompt) is int and type(completion) is int and type(total) is int
+                                    and prompt >= 0 and completion >= 0 and total == prompt + completion):
+                                usage_ok = True
+                                if type(total) is int and total > 0:
+                                    usage_total = total
+                        if transcript:
+                            line = dict(role="assistant", text=text)
+                            if usage_ok:
+                                line["usage"] = dict(prompt_tokens=prompt, completion_tokens=completion,
+                                                     total_tokens=total)
+                            messages.append(line)
+            elif kind == "approval/asked":
+                rid = data.get("id")
+                if isinstance(rid, str) and rid:
+                    pending[rid] = data.get("toolName") if isinstance(data.get("toolName"), str) else ""
+            elif kind == "approval/decided":
+                pending.pop(data.get("id"), None)
+    if session is None:
+        return None
+    sid = ident(session.get("id"))
+    cwd = session.get("cwd") if isinstance(session.get("cwd"), str) else ""
+    running = current_turn is not None
+    if running:
+        state = "running"
+    elif reason is not None:
+        outcome = reason.get("kind")
+        state = "done" if outcome == "completed" else "failed" if outcome == "error" else "idle"
+    else:
+        state = "idle"
+        started = ended = 0
+    if updated == 0:
+        try:
+            updated = int(path.stat().st_mtime * 1000)
+        except OSError:
+            pass
+    preview = _dsh_one_line(last_assistant or (first_user if running else ""), 200)
+    if not preview and reason is not None and isinstance(reason.get("message"), str):
+        preview = _dsh_one_line(reason["message"], 200)
+    if not preview and pending:
+        preview = _dsh_one_line("approval: " + next(iter(pending.values()), "request"), 200)
+    row = dict(client=DSH_CLIENT, id=sid, title=_dsh_one_line(title, 120),
+               path=cwd, model=model, provider=provider, mode="", updated=updated, viewed=0,
+               started=started, ended=ended, variant=variant, branch="", state=state, kind="",
+               preview=preview)
+    if not row["title"]:
+        row["title"] = _dsh_one_line(first_user, 120)
+    if transcript:
+        payload = dict(messages=list(messages))
+        if usage_total is not None:
+            payload["context"] = context_record(DSH_CLIENT, usage_total)
+        row["_transcript"] = payload
+    return row
+
+
+def dsh_list(warnings=None):
+    warnings = warnings if warnings is not None else []
+    if _zstd is None:
+        return [], [], set()
+    sessions = []
+    try:
+        files = _dsh_files()
+    except OSError:
+        return [], [], set()
+    for path in files:
+        if len(sessions) >= 16:
+            break
+        try:
+            row = _dsh_parse(path)
+        except (OSError, ValueError, UnicodeError, _zstd.ZstdError):
+            warnings.append("DeepSeek:partial")
+            continue
+        if row is not None:
+            sessions.append(row)
+    projects = list(dict.fromkeys(s["path"] for s in sessions if s["path"]))
+    return sessions, projects, set()
+
+
+def dsh_transcript(sid):
+    if _zstd is None:
+        raise RuntimeError("zstd unavailable")
+    sid = ident(sid)
+    path = None
+    base = DSH / "sessions"
+    if base.is_dir():
+        try:
+            for project in base.iterdir():
+                if not project.is_dir() or project.is_symlink():
+                    continue
+                candidate = project / sid / "session.v4.jsonl.zstd"
+                if candidate.is_file() and not candidate.is_symlink():
+                    path = candidate
+                    break
+        except OSError:
+            path = None
+    if path is None:
+        raise ValueError("missing session")
+    row = _dsh_parse(path, transcript=True)
+    if row is None:
+        raise ValueError("missing session")
+    return row.get("_transcript") or {"messages": []}
+
+
 def board(*, include_native=False):
     sessions, issues, projects, linked = [], [], {}, set()
     warnings = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         opencode = (pool.submit(oc_list, warnings, include_native=True) if include_native
                     else pool.submit(oc_list, warnings))
         t3 = (pool.submit(t3_list, warnings, metadata_only=True) if include_native
               else pool.submit(t3_list, warnings))
-        jobs = {"T3":t3, "OpenCode":opencode}
+        dsh = pool.submit(dsh_list, warnings)
+        jobs = {"T3":t3, "OpenCode":opencode, DSH_CLIENT:dsh}
         for name, job in jobs.items():
             try:
-                items, projects[name], refs = job.result()
+                items, project_list, refs = job.result()
+                projects[name] = project_list
                 linked.update(refs)
                 sessions.extend(items)
+            except NotInstalled:
+                continue
             except Exception:
                 issues.append(name)
     sessions = [s for s in sessions if s["client"]=="T3" or s["id"] not in linked]
@@ -821,6 +1066,8 @@ def t3_response_usages(db, sid, message_ids):
 
 
 def transcript(client, sid, *, include_context=False):
+    if client == DSH_CLIENT:
+        return dsh_transcript(sid)
     lines = []
     context = None
     if client=="T3":
@@ -965,6 +1212,8 @@ def source_target(native_id, harness=""):
 def conversation_origins(client, sid):
     """Read only exact native IDs owned by this chat, never infer from content."""
     sid=ident(sid)
+    if client == DSH_CLIENT:
+        return []
     native_pattern=r"ses_[A-Za-z0-9_-]{1,120}"
     store=T3/"userdata/statev2.sqlite"
     if not store.is_file():
