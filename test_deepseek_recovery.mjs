@@ -14,6 +14,12 @@ const original = call("discard-me");
 const fresh = call("fresh");
 const answer = '{"answer":"Finished without the tool."}';
 const tokens = {input:20, output:3, reasoning:2, cache:{read:4,write:1}, total:30};
+const rawControlJSON='{"call":{"name":"test_tool","arguments":{"value":"line1'+String.fromCharCode(10,9)+'line2"}}}';
+const rawControlExpected={call:{name:"test_tool",arguments:{value:"line1"+String.fromCharCode(10,9)+"line2"}}};
+const trailingCommaJSON='{"call":{"name":"test_tool","arguments":{"value":"keep, } text",},},}';
+const trailingCommaExpected={call:{name:"test_tool",arguments:{value:"keep, } text"}}};
+const escapedBackslashJSON=String.raw`{"call":{"name":"test_tool","arguments":{"value":"backslash \\'quote"}}}`;
+const escapedBackslashExpected={call:{name:"test_tool",arguments:{value:"backslash \\'quote"}}};
 
 for (const fixture of [
   {name:"leading prose", first:`Let me use the test tool now. ${original}`, retry:fresh, pause:true},
@@ -36,6 +42,9 @@ for (const fixture of [
   {name:"ordinary prose", first:"I can answer this without the test tool."},
   {name:"explicit answer quotes a call", first:`FINAL_ANSWER: Example ${original}`, sent:`Example ${original}`},
   {name:"escaped single quotes in JSON string", first:String.raw`{"call":{"name":"test_tool","arguments":{"value":"const x = \'a\';"}}}`, expected:{call:{name:"test_tool",arguments:{value:"const x = 'a';"}}}},
+  {name:"raw control characters in JSON string", first:rawControlJSON, expected:rawControlExpected},
+  {name:"trailing commas in JSON", first:trailingCommaJSON, expected:trailingCommaExpected},
+  {name:"escaped backslash before apostrophe is preserved", first:escapedBackslashJSON, expected:escapedBackslashExpected},
 ]) {
   const prompts = [], deltas = [], stages = [];
   let receive, usage;
@@ -142,6 +151,15 @@ assert.deepEqual(await runAlternate(),{call:{name:"execute",arguments:Object.ass
 alternateReplies=[`Surrounding prose. ${singleBar}`,singleBar.replace('name="execute"','name="unlisted"')];
 await assert.rejects(runAlternate,/native_invalid_tool_call/);
 console.log("PASS DeepSeek V4.1 accepts single-bar DSML calls envelope with an advertised tool");
+
+const singleBarApostrophe=String.raw`<｜DSML｜ calls>
+<｜DSML｜ invoke name="execute">
+<｜DSML｜ parameter name="code" string="false">"const x = \'a\';"</｜DSML｜ parameter>
+</｜DSML｜ invoke>
+</｜DSML｜ calls>`;
+alternateReplies=[singleBarApostrophe];
+assert.deepEqual(await runAlternate(),{call:{name:"execute",arguments:Object.assign(Object.create(null),{code:"const x = 'a';"})}});
+console.log("PASS DSML JSON argument repairs escaped single quotes");
 
 const group = {calls:[JSON.parse(original).call,JSON.parse(fresh).call]};
 const ctx = {client:{session:{

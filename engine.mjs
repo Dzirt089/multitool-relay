@@ -124,8 +124,12 @@ function decodeNativeArguments(text,argument){
     if(!p||Object.hasOwn(args,p[1])||["__proto__","constructor","prototype"].includes(p[1])||/<\/?[｜|]+(?:DSML|GCML)[｜|]+/u.test(p[3])){
       throw new Error("native_invalid_argument");
     }
-    try {args[p[1]]=p[2]==="true"?p[3]:JSON.parse(p[3]);}
-    catch {throw new Error("native_invalid_argument");}
+    if(p[2]==="true")args[p[1]]=p[3];
+    else{
+      const value=parseJSONWithRepair(p[3]);
+      if(value===undefined)throw new Error("native_invalid_argument");
+      args[p[1]]=value;
+    }
     remain=remain.slice(p[0].length).trimStart();
   }
   return args;
@@ -167,25 +171,69 @@ function closeJSONEnvelope(text){
   return text+stack.reverse().map(c=>c==="{"?"}":"]").join("");
 }
 
+function escapeJSONControl(ch){
+  return ch==="\n"?"\\n":ch==="\r"?"\\r":ch==="\t"?"\\t":ch==="\b"?"\\b":ch==="\f"?"\\f":"\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0");
+}
+
 function repairJSONStringEscapes(text){
   let out="",quoted=false,escaped=false;
   for(const ch of text){
+    const code=ch.charCodeAt(0);
     if(!quoted){
       out+=ch;
       if(ch==='"')quoted=true;
       continue;
     }
     if(escaped){
-      out+=ch==="'"?"'":"\\"+ch;
+      if(ch==="'"||ch==="`")out+=ch;
+      else if(code<32)out+=escapeJSONControl(ch);
+      else out+="\\"+ch;
       escaped=false;
       continue;
     }
     if(ch==="\\"){escaped=true;continue;}
-    if(ch==='"')quoted=false;
-    out+=ch;
+    if(ch==='"'){quoted=false;out+=ch;continue;}
+    out+=code<32?escapeJSONControl(ch):ch;
   }
   if(escaped)return null;
   return out;
+}
+
+function removeJSONTrailingCommas(text){
+  let out="",quoted=false,escaped=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(quoted){
+      out+=ch;
+      if(escaped)escaped=false;
+      else if(ch==="\\")escaped=true;
+      else if(ch==='"')quoted=false;
+      continue;
+    }
+    if(ch==='"'){quoted=true;out+=ch;continue;}
+    if(ch===","){
+      let j=i+1;
+      while(j<text.length&&/\s/.test(text[j]))j++;
+      if(text[j]==="}"||text[j]==="]")continue;
+    }
+    out+=ch;
+  }
+  return out;
+}
+
+export function parseJSONWithRepair(text,allowClose=false){
+  const candidates=[];
+  const add=candidate=>{if(typeof candidate==="string"&&!candidates.includes(candidate))candidates.push(candidate);};
+  add(text);
+  add(repairJSONStringEscapes(text));
+  for(const base of candidates.slice())add(removeJSONTrailingCommas(base));
+  if(allowClose){
+    for(const base of candidates.slice())add(closeJSONEnvelope(base));
+  }
+  for(const candidate of candidates){
+    try{return JSON.parse(candidate);}catch{}
+  }
+  return undefined;
 }
 
 function decodeToolReply(text, tools, dialect, requireEnvelope=false, parallel=false, allowAlternate=false) {
@@ -215,16 +263,11 @@ function decodeToolReply(text, tools, dialect, requireEnvelope=false, parallel=f
     const raw=fenced??wrapped??input;
     try {obj=JSON.parse(raw);}
     catch {
-      const unescaped=repairJSONStringEscapes(raw);
-      if(unescaped!==null&&unescaped!==raw)try {obj=JSON.parse(unescaped);}catch {}
-      if(obj===undefined&&requireEnvelope&&(dialect==="DSML"||dialect==="GCML")){
-        const repaired=closeJSONEnvelope(unescaped??raw);
-        if(repaired)try {obj=JSON.parse(repaired);}catch {}
-      }
+      obj=parseJSONWithRepair(raw,requireEnvelope&&(dialect==="DSML"||dialect==="GCML"));
       if(obj===undefined&&(looksLikeCall||requireEnvelope)){
         const hint=/\\(?![\\"\/bfnrtu])/.test(raw)
           ?"Invalid JSON syntax: escape backslashes as \\\\ inside JSON strings (for example in Windows file paths)."
-          :undefined;
+          :"Invalid JSON syntax: use double-quoted keys and string values, escape inner double quotes as \\\" and backslashes as \\\\ inside JSON strings, and avoid raw line breaks.";
         throw failWithDetail("upstream_incomplete_tool_request",hint);
       }
     }

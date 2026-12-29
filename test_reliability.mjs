@@ -10,6 +10,8 @@ assert.equal(decodeLegacyAnswer(short),undefined);
 const group={calls:[{name:"fixture",arguments:{}},{name:"fixture",arguments:{a:1}}]};
 assert.deepEqual(decodeLegacyAnswer(JSON.stringify(group),[{name:"fixture"}],true),group);
 assert.throws(()=>decodeLegacyAnswer(JSON.stringify(group),[{name:"fixture"}],false),/native_invalid_tool_call/);
+const legacyRepaired=String.raw`{"call":{"name":"fixture","arguments":{"value":"const x = \'a\';"}}}`;
+assert.deepEqual(decodeLegacyAnswer(legacyRepaired,[{name:"fixture"}]),{call:{name:"fixture",arguments:{value:"const x = 'a';"}}});
 const start={parts:[{type:"text",text:short}],info:{}};
 let steps=0;
 const calls=[];

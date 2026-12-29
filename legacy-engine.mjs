@@ -1,4 +1,4 @@
-import {decodeCallGroup, parallelInstruction, resolveNativeModel} from "./engine.mjs";
+import {decodeCallGroup, parallelInstruction, parseJSONWithRepair, resolveNativeModel} from "./engine.mjs";
 
 export async function run(ctx,dir,job,matches,mark,_watch,_emit,_captureUsage,control={}) {
   const variant=job.variant||undefined;
@@ -53,8 +53,8 @@ export function decodeLegacyAnswer(text,tools=[],allowParallel=false){
   const fenced=(text.match(/^\x60{3}(?:json)?\s*([\s\S]+?)\s*\x60{3}$/i)||[])[1];
   for(const candidate of [text,fenced]){
     if(!candidate)continue;
-    let result;
-    try{result=JSON.parse(candidate);}catch{continue;}
+    const result=parseJSONWithRepair(candidate);
+    if(result===undefined)continue;
     if(result && typeof result==="object" && Object.hasOwn(result,"calls"))return decodeCallGroup(result,tools,allowParallel);
     if(typeof result?.answer==="string"&&result.answer.trim())return {answer:result.answer};
     if(result?.call&&typeof result.call.name==="string"&&result.call.arguments&&typeof result.call.arguments==="object"&&!Array.isArray(result.call.arguments))return {call:result.call};
