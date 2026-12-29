@@ -378,6 +378,18 @@ def summarize_job_context(msgs):
     last_tool=tool_names[tid]
  return title or 'Relay request',last_tool,step,input_chars,prompt_full
 
+def dsh_session_key(clean, client='dsh'):
+ system_text='\n'.join((m.get('content') or '') for m in clean if m.get('role') in ('system','developer'))
+ first_user=''
+ for m in clean:
+  if m.get('role')=='user':
+   c=m.get('content') or ''
+   if not c.lstrip().startswith('<system-reminder>'):
+    first_user=c
+    break
+ raw=(client or 'dsh')+'\0'+system_text+'\0'+first_user[:4000]
+ return hashlib.sha256(raw.encode('utf-8','replace')).hexdigest()[:24]
+
 def history_excerpt(text):
  # Bound the repeated monitor payload, retaining both context and the final lines.
  text=text or ''
@@ -651,6 +663,9 @@ class Server(BaseHTTPRequestHandler):
       job.native_reasoning_ms=max(job.native_reasoning_ms or 0,span)
      t_chunk=d.get('text')
      if isinstance(t_chunk,str) and t_chunk: job.text_buf=(job.text_buf+t_chunk)[-32768:]
+     if isinstance(r_chunk,str) and r_chunk and job.payload.get('dshNative') and job.stream:
+      try: job.replies.put_nowait(('reasoning',r_chunk))
+      except queue.Full: pass
     elif self.path=='/delta':
      delta=d.get('delta')
      if not job.stream or not isinstance(delta,str) or not delta or len(delta)>262144:
@@ -833,7 +848,14 @@ class Server(BaseHTTPRequestHandler):
   harness='T3' if surface=='relay-t3' else 'OpenCode' if (
    (self.headers.get('X-Relay-Harness') or '').strip().lower()=='opencode' or surface in ('desktop','cli','app','opencode-desktop')
   ) else ''
-  job=Job({'model':model,'variant':variant,'messages':clean,'files':files,'tools':list(tools.values()),'stream':streaming,'parallelToolCalls':parallel},reply,streaming,deadline,began+MAX_QUEUE_WAIT,title=job_title,last_tool=last_tool,step=job_step,input_chars=input_chars,created_at=began,prompt_full=prompt_full,origin_session=source,origin_harness=harness if source else '')
+  dsh_header=(self.headers.get('X-DSH-Native') or '').strip().lower()
+  dsh_native=dsh_header in ('1','true','yes') or (self.headers.get('X-Relay-Harness') or '').strip().lower()=='dsh'
+  dsh_session=''
+  if dsh_native:
+   requested=self.headers.get('X-DSH-Session-ID') or ''
+   if re.fullmatch(r'[A-Za-z0-9_.:-]{1,120}',requested): dsh_session=requested
+   else: dsh_session=dsh_session_key(clean,self.headers.get('X-DSH-Client') or 'dsh')
+  job=Job({'model':model,'variant':variant,'messages':clean,'files':files,'tools':list(tools.values()),'stream':streaming,'parallelToolCalls':parallel,'dshNative':dsh_native,'dshSession':dsh_session},reply,streaming,deadline,began+MAX_QUEUE_WAIT,title=job_title,last_tool=last_tool,step=job_step,input_chars=input_chars,created_at=began,prompt_full=prompt_full,origin_session=source,origin_harness=harness if source else '')
   base={'id':'chatcmpl-'+jid,'created':int(time.time()),'model':model}
   msg_id='msg_'+jid
   def sse(obj,event=None):
@@ -906,6 +928,12 @@ class Server(BaseHTTPRequestHandler):
      continue
     if self.peer_gone():return
     if kind=='end':break
+    if kind=='reasoning':
+     if streaming and not anthropic and job.payload.get('dshNative'):
+      start()
+      chunk({'reasoning_content':result})
+      last_wire_activity=time.monotonic()
+     continue
     if streaming:
      if anthropic: anthropic_text_delta(result)
      else:

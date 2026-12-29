@@ -242,6 +242,30 @@ def test():
     assert json.load(r)['choices'][0]['message']['content']=='CURRENT-OK'
    tcimg.join(5)
    print('PASS only current-turn attachments are sent; historical images become omitted markers')
+   # DSH-native: reasoning progress is streamed as reasoning_content, tool calls still come at the end.
+   def dsh_runner():
+    with req('/claim',{}) as r:
+     job=json.load(r)
+    assert job.get('dshNative') is True and job.get('dshSession')=='ses_dsh_test',job
+    assert job['messages'][0]['content'].startswith('Task')
+    with req('/progress',{'id':job['id'],'stage':'generating','reasoning':'thinking...'}) as r: assert r.status==200
+    with req('/finish',{'id':job['id'],'result':'DSH-OK','usage':{'prompt_tokens':10,'completion_tokens':2,'total_tokens':12}}) as r: assert r.status==200
+   tdsh=threading.Thread(target=dsh_runner,daemon=True);tdsh.start()
+   dsh_body={'model':'deepseek-v4.1-flash','stream':True,'messages':[{'role':'user','content':'Task for dsh'}],'stream_options':{'include_usage':True}}
+   dsh_headers={'X-DSH-Native':'1','X-DSH-Session-ID':'ses_dsh_test'}
+   seen_reasoning=[]
+   with urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/v1/chat/completions',json.dumps(dsh_body).encode(),{'Authorization':'Bearer synthetic-only','Content-Type':'application/json',**dsh_headers}),timeout=10) as r:
+    for line in r:
+     if not line.startswith(b'data: '):continue
+     raw=line[6:].strip()
+     if raw==b'[DONE]':break
+     event=json.loads(raw)
+     if not event.get('choices'):continue
+     delta=event['choices'][0]['delta']
+     if 'reasoning_content' in delta:seen_reasoning.append(delta['reasoning_content'])
+   tdsh.join(5)
+   assert seen_reasoning==['thinking...'],seen_reasoning
+   print('PASS DSH-native streaming carries reasoning_content progress')
    # Live status page (GET /), /status-data, and /progress heartbeat
    with urllib.request.urlopen(f'http://127.0.0.1:{port}/',timeout=10) as r:
     html=r.read().decode('utf-8')
