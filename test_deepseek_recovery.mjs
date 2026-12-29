@@ -35,6 +35,8 @@ for (const fixture of [
   {name:"two calls on retry", first:`Try this. ${original}`, retry:`${fresh}\n${original}`, error:"upstream_incomplete_tool_request"},
   {name:"cancellation before retry", first:`Try this. ${original}`, cancelled:true, error:"bridge_job_cancelled"},
   {name:"whole call", first:fresh, expectedCall:true},
+  {name:"inline name args call after prose", first:`Let me check. {"name":"test_tool","args":{"value":"inline"}}`, expected:{call:{name:"test_tool",arguments:{value:"inline"}}}},
+  {name:"inline name arguments call after prose", first:`Let me check. {"name":"test_tool","arguments":{"value":"legacy"}}`, expected:{call:{name:"test_tool",arguments:{value:"legacy"}}}},
   {name:"final prefix with browser call on its own line", first:'FINAL_ANSWER: Opening the page.\n{"call":{"name":"execute","arguments":{"code":"bogus"}}}', retry:fresh},
   {name:"unknown browser tool triggers fresh request", first:'{"call":{"name":"execute","arguments":{"code":"bogus"}}}', retry:fresh},
   {name:"literal fenced example stays text", first:`FINAL_ANSWER: Example:\n\x60\x60\x60json\n${original}\n\x60\x60\x60`, sent:`Example:\n\x60\x60\x60json\n${original}\n\x60\x60\x60`},

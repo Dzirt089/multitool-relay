@@ -119,6 +119,51 @@ function validCall(call,tools){
     call.arguments && typeof call.arguments==="object" && !Array.isArray(call.arguments);
 }
 
+function normalizeInlineCall(raw,tools){
+  if(!raw || typeof raw!=="object" || Array.isArray(raw))return null;
+  const keys=Object.keys(raw);
+  const hasArgs=Object.hasOwn(raw,"args"), hasArguments=Object.hasOwn(raw,"arguments");
+  if(typeof raw.name!=="string" || !tools.some(t=>t.name===raw.name))return null;
+  if(!hasArgs && !hasArguments)return null;
+  if(keys.some(k=>k!=="name" && k!=="args" && k!=="arguments"))return null;
+  if(hasArgs && hasArguments)return null;
+  const args=hasArgs?raw.args:raw.arguments;
+  if(!args || typeof args!=="object" || Array.isArray(args))return null;
+  return {name:raw.name,arguments:args};
+}
+
+// A model sometimes writes prose and then an unwrapped JSON tool request.
+// Accept only a complete, valid, advertised call; anything else stays text
+// or triggers the existing retry classification.
+function decodeInlineTrailingCall(input,tools,parallel){
+  const trimmed=input.trimEnd();
+  if(!trimmed.endsWith("}"))return null;
+  const starts=[];
+  for(let i=0;i<trimmed.length;i++)if(trimmed[i]==="{")starts.push(i);
+  for(let n=starts.length-1;n>=0;n--){
+    const start=starts[n];
+    if(start>0 && trimmed[start-1]==="\\")continue;
+    const candidate=trimmed.slice(start);
+    if(candidate.length>65536)continue;
+    let obj;
+    try{obj=JSON.parse(candidate);}catch{try{obj=parseJSONWithRepair(candidate);}catch{obj=undefined;}}
+    if(!obj || typeof obj!=="object" || Array.isArray(obj))continue;
+    if(Object.hasOwn(obj,"call")){
+      if(Object.keys(obj).length!==1)continue;
+      if(validCall(obj.call,tools))return {call:obj.call};
+      const normalized=normalizeInlineCall(obj.call,tools);
+      if(normalized)return {call:normalized};
+      continue;
+    }
+    if(Object.hasOwn(obj,"calls")){
+      try{return decodeCallGroup(obj,tools,parallel);}catch{continue;}
+    }
+    const call=normalizeInlineCall(obj,tools);
+    if(call)return {call};
+  }
+  return null;
+}
+
 export function decodeCallGroup(obj,tools,parallel){
   if(!parallel&&Object.keys(obj).length===1&&Array.isArray(obj.calls)&&obj.calls.length>=2){
     throw failWithDetail("native_invalid_tool_call","Only one tool call is allowed per response (parallel tool calls are disabled).");
@@ -320,6 +365,8 @@ function decodeToolReply(text, tools, dialect, requireEnvelope=false, parallel=f
   }
   // An embedded marker can request a retry, but only a whole reply can supply a call.
   if(requireEnvelope||embeddedToolEnvelope.test(input))throw new Error("upstream_incomplete_tool_request");
+  const inline=decodeInlineTrailingCall(input,tools,parallel);
+  if(inline)return inline;
   return {answer:input};
 }
 export const visibleText=data=>(data?.parts||[]).filter(p=>p.type==="text"&&!p.synthetic).map(p=>p.text).join("\n").trim();
