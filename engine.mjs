@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 export function measuredUsage(...attempts){
   const valid=v=>Number.isSafeInteger(v)&&v>=0;
   let prompt_tokens=0,completion_tokens=0,total_tokens=0,cached_tokens=0,reasoning_tokens=0;
@@ -412,33 +413,57 @@ export function resolveNativeModel(requested,matches,variant){
   throw new Error("configured_built_in_model_not_found");
 }
 const sessionCache=new Map();
-const SESSION_TTL_MS=30*60*1000;
-const SESSION_LIMIT=64;
+const SESSION_TTL_MS=Number(process.env.MT_SESSION_TTL_MS)||7*24*60*60*1000;
+const SESSION_LIMIT=512;
+let sessionClock=0;
 
 export function clearSessionCache(){sessionCache.clear();}
+export function sessionCachePolicy(){return {ttlMs:SESSION_TTL_MS,limit:SESSION_LIMIT};}
+
+function sessionDigest(message){
+  return createHash("sha256").update(JSON.stringify(message)).digest("hex");
+}
 
 function sessionModelKey(model,variant,tools){
   return JSON.stringify([model.providerID,model.modelID,variant||null,(tools||[]).map(t=>t.name)]);
 }
 
 function sessionDelta(state,msgs){
-  if(!state?.transcript||!Array.isArray(msgs)||msgs.length<=state.transcript.length+1)return null;
-  for(let i=0;i<state.transcript.length;i++){
-    if(JSON.stringify(state.transcript[i])!==JSON.stringify(msgs[i]))return null;
+  if(!state?.hashes||!Array.isArray(msgs)||msgs.length<=state.hashes.length+1)return null;
+  for(let i=0;i<state.hashes.length;i++){
+    if(state.hashes[i]!==sessionDigest(msgs[i]))return null;
   }
-  if(msgs[state.transcript.length]?.role!=="assistant")return null;
-  const delta=msgs.slice(state.transcript.length+1);
+  if(msgs[state.hashes.length]?.role!=="assistant")return null;
+  const delta=msgs.slice(state.hashes.length+1);
   return delta.length?delta:null;
 }
 
+function touchSession(key,state){
+  state.updatedAt=Date.now();
+  state.clock=++sessionClock;
+  sessionCache.delete(key);
+  sessionCache.set(key,state);
+}
+
 function pruneSessionCache(now=Date.now()){
+  const idle=[];
   for(const [key,state] of sessionCache){
-    if(now-state.updatedAt>SESSION_TTL_MS)sessionCache.delete(key);
+    if(!state.inUse&&now-state.updatedAt>SESSION_TTL_MS)sessionCache.delete(key);
   }
   while(sessionCache.size>SESSION_LIMIT){
-    const oldest=sessionCache.keys().next().value;
-    sessionCache.delete(oldest);
+    let victim=null;
+    for(const [key,state] of sessionCache){
+      if(state.inUse)continue;
+      if(!victim||state.clock<victim.state.clock)victim={key,state};
+    }
+    if(!victim)break;
+    sessionCache.delete(victim.key);
   }
+}
+
+function rememberTranscript(state,msgs){
+  state.hashes=msgs.map(sessionDigest);
+  state.messageCount=msgs.length;
 }
 
 function fallbackAllowed(error){
@@ -503,14 +528,12 @@ export async function run(ctx,dir,job,matches,mark,watch=()=>()=>{},emit=async()
   const modelKey=sessionModelKey(model,variant,tools);
   pruneSessionCache();
   const state=sessionCache.get(key);
-  if(state && !state.inUse && Date.now()-state.updatedAt<=SESSION_TTL_MS && state.modelKey===modelKey && sessionDelta(state,msgs)){
+  if(state && !state.inUse && state.modelKey===modelKey && sessionDelta(state,msgs)){
     state.inUse=true;
     try{
       const result=await runIncremental(ctx,dir,job,model,msgs,system,state,mark,watch,emit,captureUsage,control);
-      state.transcript=msgs;
-      state.updatedAt=Date.now();
-      sessionCache.delete(key);
-      sessionCache.set(key,state);
+      rememberTranscript(state,msgs);
+      touchSession(key,state);
       return result;
     }catch(e){
       sessionCache.delete(key);
@@ -522,8 +545,9 @@ export async function run(ctx,dir,job,matches,mark,watch=()=>()=>{},emit=async()
   try{
     const result=await runFull(ctx,dir,job,matches,mark,watch,emit,captureUsage,wrapped);
     if(createdId){
-      sessionCache.delete(key);
-      sessionCache.set(key,{sessionId:createdId,modelKey,transcript:msgs,updatedAt:Date.now(),inUse:false});
+      const fresh={sessionId:createdId,modelKey,hashes:[],updatedAt:Date.now(),clock:0,inUse:false};
+      rememberTranscript(fresh,msgs);
+      touchSession(key,fresh);
       pruneSessionCache();
     }
     return result;

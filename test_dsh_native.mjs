@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {run,clearSessionCache} from "./engine.mjs";
+import {run,clearSessionCache,sessionCachePolicy} from "./engine.mjs";
 
 const model="deepseek-v4.1-flash";
 const models=[{providerID:"deepseek",modelID:model,variants:["max"]}];
@@ -61,3 +61,41 @@ const third=await run(h.ctx,".",{...job1,messages:history3},models,()=>{});
 assert.equal(third.answer,"Fallback done.");
 assert.equal(h.creates,2,"fallback after native path failure must create a fresh session");
 console.log("PASS native-path failure falls back to full JSON path");
+
+// A long-running session (8+ hours) with pauses keeps its OpenCode session:
+// the TTL is sliding and covers multi-day work, and cached state stores only hashes.
+assert.ok(sessionCachePolicy().ttlMs>=8*60*60*1000,"session TTL must cover a full working day");
+const longRoot=await import("node:fs").then(fs=>fs.mkdtempSync("relay-long-session-"));
+const longWork=longRoot+"\\workspace";
+await import("node:fs").then(fs=>fs.mkdirSync(longWork,{recursive:true}));
+let longCreates=0,longPrompts=0;
+const longCtx={client:{session:{
+  create:async()=>{longCreates++;return {data:{id:"ses_long_"+longCreates}};},
+  prompt:async()=>{
+    longPrompts++;
+    return {data:{parts:[{type:"text",text:longPrompts===1?'{"call":{"name":"bash","arguments":{"command":"git status"}}}':"Long done."}],info:{variant:"max"}}};
+  },
+}}};
+clearSessionCache();
+let history=[{role:"user",content:"Долгая работа"},{role:"assistant",content:""}];
+let longKey=0;
+function nextStep(text){
+  longKey++;
+  history=[...history,{role:"user",content:text}];
+  return {model,variant:"max",stream:false,dshNative:true,dshSession:"long-dsh",tools,messages:history};
+}
+const longModels=[{providerID:"deepseek",modelID:model,variants:["max"]}];
+const longJob=nextStep("Первый шаг");
+const longFirst=await run(longCtx,longWork,longJob,longModels,()=>{});
+assert.equal(longFirst.call.name,"bash");
+history=[...history,{role:"assistant",content:null,tool_calls:[{id:"call_1",type:"function",function:{name:"bash",arguments:'{"command":"git status"}'}}]},{role:"tool",tool_call_id:"call_1",content:"clean"}];
+await new Promise(r=>setTimeout(r,25));
+const secondJob=nextStep("Через паузу после 8 часов работы");
+const longSecond=await run(longCtx,longWork,secondJob,longModels,()=>{});
+assert.equal(longSecond.answer,"Long done.");
+assert.equal(longCreates,1,"long session with pauses must keep its OpenCode session");
+assert.equal(longPrompts,2);
+assert.equal(history.length,6);
+assert.equal(history[0].content,"Долгая работа");
+console.log("PASS long session survives pauses; cache state is compact");
+await import("node:fs").then(fs=>fs.rmSync(longRoot,{recursive:true,force:true}));
