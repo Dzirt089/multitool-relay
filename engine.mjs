@@ -164,6 +164,36 @@ function decodeInlineTrailingCall(input,tools,parallel){
   return null;
 }
 
+// DeepSeek V4.1 sometimes emits a malformed DSML envelope: the opening
+// <calls> tag is missing, an invoke/parameter block is concatenated directly
+// with a JSON call, or the closing tag sits mid-line before prose. Recover one
+// complete, advertised invoke block only when the reply is not just a
+// canonical envelope with prose around it; every other case still needs the
+// existing retry classification.
+function decodeInlineNativeCall(input,tools,dialect,parallel,allowAlternate){
+  if(dialect!=="DSML"||!allowAlternate)return null;
+  if(input.length>65536)return null;
+  if(!input.includes(`<｜${dialect}｜`))return null;
+  const token=`｜${dialect}｜`;
+  const tag='calls';
+  const open=`<${token}${tag}>`, close=`</${token}${tag}>`;
+  const firstOpen=input.indexOf(open);
+  if(firstOpen===0 && input.endsWith(close) && input.indexOf(open,firstOpen+1)<0){
+    // A strict alternate envelope with surrounding prose is still a retry
+    // case, not an inline recovery.
+    return null;
+  }
+  const invoke=new RegExp(String.raw`<${token}\s*invoke name="([\w-]{1,64})">([\s\S]*?)<\/${token}\s*invoke>`,"u");
+  const match=input.match(invoke);
+  if(!match||!tools.some(t=>t.name===match[1]))return null;
+  // The malformed pattern observed in practice either starts with an
+  // invoke (missing opening calls tag) or has a close-calls marker aligned
+  // before a JSON/prose tail. Never recover an ordinary text reply.
+  if(firstOpen<0 && !input.trimStart().startsWith(`<${token}`))return null;
+  const wrapped=`<${token}${tag}>${match[0]}</${token}${tag}>`;
+  try{return decodeNativeToolCall(wrapped,tools,dialect,parallel,true,token);}catch{return null;}
+}
+
 export function decodeCallGroup(obj,tools,parallel){
   if(!parallel&&Object.keys(obj).length===1&&Array.isArray(obj.calls)&&obj.calls.length>=2){
     throw failWithDetail("native_invalid_tool_call","Only one tool call is allowed per response (parallel tool calls are disabled).");
@@ -322,6 +352,10 @@ function decodeToolReply(text, tools, dialect, requireEnvelope=false, parallel=f
   const input=text.trim();
   if(input.startsWith(answerPrefix)&&input.slice(answerPrefix.length).trim()) {
     return finalAnswer(input.slice(answerPrefix.length).trim());
+  }
+  if(!requireEnvelope){
+    const inlineNative=decodeInlineNativeCall(input,tools,dialect,parallel,allowAlternate);
+    if(inlineNative)return inlineNative;
   }
   if(allowAlternate){
     for(const token of [`｜｜${dialect}｜｜`,`｜${dialect}｜`]){

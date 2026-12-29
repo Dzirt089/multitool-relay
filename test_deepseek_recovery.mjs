@@ -154,6 +154,11 @@ alternateReplies=[`Surrounding prose. ${singleBar}`,singleBar.replace('name="exe
 await assert.rejects(runAlternate,/native_invalid_tool_call/);
 console.log("PASS DeepSeek V4.1 accepts single-bar DSML calls envelope with an advertised tool");
 
+const malformedSingleBar='<｜DSML｜ invoke name="execute">\n<｜DSML｜ parameter name="code" string="true">return 1;</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>';
+alternateReplies=[malformedSingleBar];
+assert.deepEqual(await runAlternate(),{call:{name:"execute",arguments:Object.assign(Object.create(null),{code:"return 1;"})}});
+console.log("PASS DeepSeek V4.1 recovers single-bar invoke without opening calls tag");
+
 const singleBarApostrophe=String.raw`<｜DSML｜ calls>
 <｜DSML｜ invoke name="execute">
 <｜DSML｜ parameter name="code" string="false">"const x = \'a\';"</｜DSML｜ parameter>
