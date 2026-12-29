@@ -135,6 +135,7 @@ UPSTREAM_ERRORS={
  'UPSTREAM_LIMIT':(429,'upstream_limit','MultiTool reported a usage limit or billing restriction.'),
  'MODEL_UNAVAILABLE':(503,'upstream_model_unavailable','The model is not available in MultiTool.'),
  'UPSTREAM_TOOL_FORMAT':(422,'upstream_tool_format','MultiTool returned an invalid tool request. No tool was run.'),
+ 'UPSTREAM_EMPTY_OUTPUT':(502,'upstream_empty_output','The model returned no answer: its output limit was likely reached during reasoning.'),
  'UPSTREAM_FAILURE':(502,'upstream_error','MultiTool could not complete the request. No more specific cause was reported.'),
  'JOB_CANCELLED':(409,'bridge_cancelled','The request was cancelled from the MultiTool Relay widget.'),
 }

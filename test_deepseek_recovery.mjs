@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import {setTimeout as sleep} from "node:timers/promises";
+import {mkdtempSync, mkdirSync, rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {run, friendlyError, measuredUsage} from "./engine.mjs";
 
 const model = "deepseek-v4-flash";
@@ -86,6 +89,39 @@ assert.deepEqual(measuredUsage(tokens, tokens), {
   prompt_tokens_details:{cached_tokens:8}, completion_tokens_details:{reasoning_tokens:4},
 });
 assert.equal(friendlyError(new Error("upstream_incomplete_tool_request")), "UPSTREAM_TOOL_FORMAT");
+assert.equal(friendlyError(new Error("no_text_returned")), "UPSTREAM_EMPTY_OUTPUT");
+
+const root= mkdtempSync(join(tmpdir(),"relay-empty-output-"));
+const workdir=join(root,"workspace");mkdirSync(workdir);
+try {
+  let emptyPrompts=[],emptyReplies=[];
+  const emptyCtx={client:{session:{create:async()=>({data:{id:"empty"}}),prompt:async req=>{
+    emptyPrompts.push(req);
+    return {data:emptyReplies.shift()};
+  }}}};
+  const emptyModels=[{providerID:"deepseek",modelID:"deepseek-v4.1-flash",variants:["low","medium","high","max"]}];
+  const runEmpty=()=>run(emptyCtx,workdir,{model:"deepseek-v4.1-flash",tools:[{name:"test_tool"}],messages,variant:"max",stream:false},
+    emptyModels,()=>{});
+  emptyPrompts=[];emptyReplies=[
+    {parts:[{type:"reasoning",text:"long reasoning"}],info:{variant:"max",tokens:{input:10,output:100,total:110,reasoning:100}}},
+    {parts:[{type:"text",text:'{"call":{"name":"test_tool","arguments":{"value":"fresh"}}}'}],info:{variant:"low",tokens:{input:10,output:5,total:15}}},
+  ];
+  const recovered=await runEmpty();
+  assert.deepEqual(recovered,{call:{name:"test_tool",arguments:{value:"fresh"}}});
+  assert.equal(emptyPrompts.length,2);
+  assert.equal(emptyPrompts[0].body.variant,"max");
+  assert.equal(emptyPrompts[1].body.variant,"low");
+  assert.match(emptyPrompts[1].body.parts[0].text,/output limit/i);
+  emptyPrompts=[];emptyReplies=[
+    {parts:[{type:"reasoning",text:"again only reasoning"}],info:{variant:"max"}},
+    {parts:[],info:{variant:"low"}},
+  ];
+  await assert.rejects(runEmpty,/no_text_returned/);
+  assert.equal(emptyPrompts.length,2);
+  console.log("PASS empty output after reasoning limit retries once with low reasoning and reports UPSTREAM_EMPTY_OUTPUT");
+} finally {
+  rmSync(root,{recursive:true,force:true});
+}
 
 const alternate='<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="execute">\n<｜｜DSML｜｜ parameter name="code" string="true">return 1;</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>';
 const model41="deepseek-v4.1-flash";

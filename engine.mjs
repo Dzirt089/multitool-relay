@@ -25,6 +25,7 @@ export function friendlyError(e){
   if(status===429||status===402)return "UPSTREAM_LIMIT";
   if(e?.message==="configured_built_in_model_not_found"||String(e?.message||"").startsWith("configured_built_in_model_not_found "))return "MODEL_UNAVAILABLE";
   if(e?.message==="upstream_incomplete_tool_request"||/^(?:deepseek_|native_(?:unknown_tool|tool_call|invalid_tool|invalid_argument))/.test(String(e?.message||"")))return "UPSTREAM_TOOL_FORMAT";
+  if(e?.message==="no_text_returned")return "UPSTREAM_EMPTY_OUTPUT";
   return "UPSTREAM_FAILURE";
 }
 const answerPrefix="FINAL_ANSWER:";
@@ -352,10 +353,30 @@ export async function run(ctx,dir,job,matches,mark,watch=()=>()=>{},emit=async()
     const {join}=await import("node:path");
     appendFileSync(join(dir,"..","variants-verified.jsonl"),JSON.stringify({model:job.model,requested:variant,accepted:observed})+"\n");
   }
-  const text=visibleText(data);
-  if(!text)throw new Error("no_text_returned");
   const isDeepSeek=dialect==="DSML";
   const allowAlternate=job.model==="deepseek-v4.1-flash"||job.model==="gigachat-4-moa";
+  let text=visibleText(data);
+  if(!text){
+    // Reasoning can consume the entire model output budget (32000 tokens)
+    // and finish with no answer. Retry once with the smallest supported
+    // reasoning variant and a direct-answer instruction.
+    const variants=Array.isArray(model.variants)?model.variants:[];
+    const fallbackVariant=variants.includes("low")?"low":variants.includes("medium")?"medium":variant;
+    mark("retrying_empty_output",{model:model.modelID});
+    control.assertActive?.();
+    const direct=tools.length?
+      'Your previous reply hit the output limit during reasoning without producing any answer or tool call. Do not reason or write drafts now. Respond immediately with one valid JSON object {"call":{"name":"EXACT_TOOL_NAME","arguments":{}}} for the needed tool, or start with FINAL_ANSWER: followed by the final answer.':
+      'Your previous reply hit the output limit during reasoning without producing any answer. Do not reason or write drafts now. Answer the latest user request directly and concisely.';
+    const retry=await ctx.client.session.prompt({path:{id:session.data.id},query,body:{
+      model:{providerID:model.providerID,modelID:model.modelID},variant:fallbackVariant,
+      system:systemPrompt,tools:{"*":false},
+      parts:[{type:"text",text:direct}]
+    }});
+    if(retry.error||retry.data?.info?.error)throw new Error("session_prompt_failed",{cause:retry.data?.info?.error??retry.error});
+    text=visibleText(retry.data);
+    if(!text)throw new Error("no_text_returned");
+    data=retry.data;
+  }
   if(!tools.length){
     if(isDeepSeek)captureUsage(data?.info?.tokens);
     return text;
