@@ -1,4 +1,4 @@
-import {decodeCallGroup, parallelInstruction, parseJSONWithRepair, resolveNativeModel} from "./engine.mjs";
+import {decodeCallGroup, parallelInstruction, parseJSONWithRepair, promptSession, resolveNativeModel} from "./engine.mjs";
 
 export async function run(ctx,dir,job,matches,mark,_watch,_emit,_captureUsage,control={}) {
   const variant=job.variant||undefined;
@@ -19,8 +19,7 @@ export async function run(ctx,dir,job,matches,mark,_watch,_emit,_captureUsage,co
   const input=tools.length?
     "For one tool request, return a JSON object with exactly this shape: {\"call\":{\"name\":\"EXACT_TOOL_NAME\",\"arguments\":{}}}. Use the supplied tool names and their declared arguments."+(allowParallel?parallelInstruction:"")+" Don't use agent skills unless the task actually needs one. If a result is already sufficient, reply with plain text or {\"answer\":\"text\"}. Here is the OpenCode conversation and the tool catalog:\n"+JSON.stringify({conversation:msgs,tools}):
     (msgs.length===1&&latest?latest.content:"Answer the latest user message in this conversation.\n"+JSON.stringify(msgs));
-  const {data,error}=await ctx.client.session.prompt({path:{id:session.data.id},query,body:{model:{providerID:model.providerID,modelID:model.modelID},variant,system:protocol+"\n"+system,tools:{"*":false},parts:[{type:"text",text:input},...(job.files||[])] }});
-  if(error||data?.info?.error)throw new Error("session_prompt_failed",{cause:data?.info?.error??error});
+  const {data}=await promptSession(ctx,session.data.id,query,{model:{providerID:model.providerID,modelID:model.modelID},variant,system:protocol+"\n"+system,tools:{"*":false},parts:[{type:"text",text:input},...(job.files||[])] },control);
   if(variant){
     const observed=data?.info?.variant;
     if(observed!==variant)throw new Error("session_variant_not_confirmed_"+variant+"_"+(observed||"unset"));
@@ -36,11 +35,10 @@ export async function run(ctx,dir,job,matches,mark,_watch,_emit,_captureUsage,co
   if(!/^(?:\x60{3}(?:json)?\s*)?\{\s*"calls?"\s*:/i.test(text))return {answer:text};
   // An incomplete action was never executed. Ask the same backend once for a fresh envelope.
   control.assertActive?.();
-  const retry=await ctx.client.session.prompt({path:{id:session.data.id},query,body:{
+  const retry=await promptSession(ctx,session.data.id,query,{
     model:{providerID:model.providerID,modelID:model.modelID},variant,system:protocol+"\n"+system,tools:{"*":false},
     parts:[{type:"text",text:"Your last tool request was incomplete, and NO tool ran. Reissue the intended request as one complete JSON object, or give a JSON answer if no tool is needed."+(allowParallel?parallelInstruction:"")}]
-  }});
-  if(retry.error||retry.data?.info?.error)throw new Error("session_prompt_failed",{cause:retry.data?.info?.error??retry.error});
+  },control);
   if(variant&&retry.data?.info?.variant!==variant)throw new Error("session_variant_not_confirmed");
   const repaired=decodeLegacyAnswer(visibleText(retry.data),tools,allowParallel);
   if(!repaired)throw new Error("upstream_incomplete_tool_request");

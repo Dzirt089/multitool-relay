@@ -26,6 +26,7 @@ export function friendlyError(e){
   if(e?.message==="configured_built_in_model_not_found"||String(e?.message||"").startsWith("configured_built_in_model_not_found "))return "MODEL_UNAVAILABLE";
   if(e?.message==="upstream_incomplete_tool_request"||/^(?:deepseek_|native_(?:unknown_tool|tool_call|invalid_tool|invalid_argument))/.test(String(e?.message||"")))return "UPSTREAM_TOOL_FORMAT";
   if(e?.message==="no_text_returned")return "UPSTREAM_EMPTY_OUTPUT";
+  if(isGatewayDispatchFailure(e))return "UPSTREAM_GATEWAY";
   return "UPSTREAM_FAILURE";
 }
 const answerPrefix="FINAL_ANSWER:";
@@ -37,6 +38,41 @@ function failWithDetail(code,detail){
   const err=new Error(code);
   if(detail)err.detail=detail;
   return err;
+}
+
+export function isGatewayDispatchFailure(error){
+  const queue=[error],seen=new Set();
+  for(let depth=0;depth<5&&queue.length;depth++){
+    const item=queue.shift();
+    if(!item)continue;
+    if(typeof item==="string"){
+      if(item.includes("dispatch_accepted")||item.includes("dispatch_recovery")||item.includes("Восстановить ответ не удалось"))return true;
+      continue;
+    }
+    if(typeof item!=="object"||seen.has(item))continue;
+    seen.add(item);
+    for(const key of ["message","code","responseBody"]){
+      const value=item[key];
+      if(typeof value==="string"&&(value.includes("dispatch_accepted")||value.includes("dispatch_recovery")||value.includes("Восстановить ответ не удалось")))return true;
+    }
+    for(const key of ["cause","error","data","info"])if(item[key])queue.push(item[key]);
+  }
+  return false;
+}
+
+export async function promptSession(ctx,sessionId,query,body,control={}){
+  for(let attempt=0;;attempt++){
+    const result=await ctx.client.session.prompt({path:{id:sessionId},query,body});
+    if(!result?.error&&!result?.data?.info?.error)return result;
+    const failure=result?.data?.info?.error??result?.error;
+    if(attempt===0&&isGatewayDispatchFailure(failure)){
+      control.assertActive?.();
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      control.assertActive?.();
+      continue;
+    }
+    throw new Error("session_prompt_failed",{cause:failure});
+  }
 }
 
 function checkCallSchema(call,tools){
@@ -406,12 +442,11 @@ export async function run(ctx,dir,job,matches,mark,watch=()=>()=>{},emit=async()
   const dialect=model.providerID==="deepseek"?"DSML":job.model==="gigachat-4-moa"?"GCML":null;
   // Classify tool-enabled replies before emitting anything that might be a tool request.
   const live=job.stream&&tools.length===0?await streamText(watch,emit,session.data.id,false,variant,dialect):null;
-  let data,error;
+  let data;
   try {
-  ({data,error}=await ctx.client.session.prompt({path:{id:session.data.id},query,body:{model:{providerID:model.providerID,modelID:model.modelID},variant,system:systemPrompt,tools:{"*":false},parts:[{type:"text",text:input},...(job.files||[])] }}));
-  if(!error&&!data?.info?.error)await live?.finish();
+  ({data}=await promptSession(ctx,session.data.id,query,{model:{providerID:model.providerID,modelID:model.modelID},variant,system:systemPrompt,tools:{"*":false},parts:[{type:"text",text:input},...(job.files||[])] },control));
+  await live?.finish();
   } finally {live?.stop();}
-  if(error||data?.info?.error)throw new Error("session_prompt_failed",{cause:data?.info?.error??error});
   if(variant){
     const observed=data?.info?.variant;
     if(observed!==variant)throw new Error("session_variant_not_confirmed_"+variant+"_"+(observed||"unset"));
@@ -433,12 +468,11 @@ export async function run(ctx,dir,job,matches,mark,watch=()=>()=>{},emit=async()
     const direct=tools.length?
       'Your previous reply hit the output limit during reasoning without producing any answer or tool call. Do not reason or write drafts now. Respond immediately with one valid JSON object {"call":{"name":"EXACT_TOOL_NAME","arguments":{}}} for the needed tool, or start with FINAL_ANSWER: followed by the final answer.':
       'Your previous reply hit the output limit during reasoning without producing any answer. Do not reason or write drafts now. Answer the latest user request directly and concisely.';
-    const retry=await ctx.client.session.prompt({path:{id:session.data.id},query,body:{
+    const retry=await promptSession(ctx,session.data.id,query,{
       model:{providerID:model.providerID,modelID:model.modelID},variant:fallbackVariant,
       system:systemPrompt,tools:{"*":false},
       parts:[{type:"text",text:direct}]
-    }});
-    if(retry.error||retry.data?.info?.error)throw new Error("session_prompt_failed",{cause:retry.data?.info?.error??retry.error});
+    },control);
     text=visibleText(retry.data);
     if(!text)throw new Error("no_text_returned");
     data=retry.data;
@@ -473,7 +507,7 @@ export async function run(ctx,dir,job,matches,mark,watch=()=>()=>{},emit=async()
   mark("retrying_tool_format",{model:model.modelID});
   control.assertActive?.();
   const detailNote=retryDetail?` Specific issue: ${retryDetail}`:"";
-  const retry=await ctx.client.session.prompt({path:{id:session.data.id},query,body:{
+  const retry=await promptSession(ctx,session.data.id,query,{
     model:{providerID:model.providerID,modelID:model.modelID},variant,
     system:systemPrompt,tools:{"*":false},
     parts:[{type:"text",text:redoWrite?
@@ -482,8 +516,7 @@ export async function run(ctx,dir,job,matches,mark,watch=()=>()=>{},emit=async()
       'The user requested a browser action, and no tools have run in this turn. The top-level catalog can omit nested tools. Call execute with its documented discovery helper to look for browser access, including preview_open and preview_snapshot in T3. ':
       'Your previous tool request was malformed or used a name or arguments outside the supplied tool catalog. No tool ran.'+detailNote+' ')+
       'Consult the catalog and return a new standalone JSON object: {"call":{"name":"EXACT_TOOL_NAME","arguments":{}}}.'+(allowParallel?parallelInstruction:'')+' Omit surrounding prose and do not use DSML, GCML, XML or Markdown fences. If the necessary tool is unavailable or no tool is needed, start with FINAL_ANSWER: followed by your answer (or output {"answer":"your final answer"}).'}]
-  }});
-  if(retry.error||retry.data?.info?.error)throw new Error("session_prompt_failed",{cause:retry.data?.info?.error??retry.error});
+  },control);
   if(variant&&retry.data?.info?.variant!==variant)throw new Error("session_variant_not_confirmed");
   const result=decodeToolReply(visibleText(retry.data),tools,dialect,true,allowParallel,allowAlternate);
   if(isDeepSeek)captureUsage(data?.info?.tokens,retry.data?.info?.tokens);

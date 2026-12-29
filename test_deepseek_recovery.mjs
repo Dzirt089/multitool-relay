@@ -204,3 +204,33 @@ const r3=await run(schemaCtx,".",{model:model41,tools:schemaTools,messages,paral
 assert.equal(r3.call.arguments.command,"a");
 assert.match(retryPrompts[1],/Only one tool call is allowed/);
 console.log("PASS guided retry recovers missing required args, unescaped Windows paths, and disabled parallel calls");
+
+const gatewayFailure={name:"AI_APICallError",message:"Запрос принят шлюзом. Восстановить ответ не удалось. Повторный запуск заблокирован во избежание дублирования действий. Проверка запроса после HTTP 502.",statusCode:422,responseBody:'{"error":{"code":"dispatch_accepted","message":"Запрос принят шлюзом. Восстановить ответ не удалось.","original_status":502,"stage":"dispatch_recovery"}}'};
+let gatewayPrompts=0;
+const gatewayCtx={client:{session:{
+  create:async()=>({data:{id:"gateway"}}),
+  prompt:async()=>{
+    gatewayPrompts++;
+    if(gatewayPrompts===1)return {error:gatewayFailure};
+    return {data:{parts:[{type:"text",text:fresh}]}};
+  },
+}}};
+const gatewayResult=await run(gatewayCtx,".",{model,tools,messages,stream:false},models,()=>{});
+assert.deepEqual(gatewayResult,JSON.parse(fresh));
+assert.equal(gatewayPrompts,2);
+console.log("PASS transient gateway dispatch failure retries once");
+
+let persistentPrompts=0;
+const persistentCtx={client:{session:{
+  create:async()=>({data:{id:"gateway-fail"}}),
+  prompt:async()=>{persistentPrompts++;return {data:{info:{error:gatewayFailure},parts:[]}};},
+}}};
+let persistentError;
+try{
+  await run(persistentCtx,".",{model,tools,messages,stream:false},models,()=>{});
+  throw new Error("expected gateway failure");
+}catch(e){persistentError=e;}
+assert.ok(persistentError);
+assert.equal(persistentPrompts,2);
+assert.equal(friendlyError(persistentError),"UPSTREAM_GATEWAY");
+console.log("PASS persistent gateway dispatch failure maps to UPSTREAM_GATEWAY");
