@@ -210,6 +210,38 @@ def test():
     assert json.load(r)['choices'][0]['message']['content']=='MOA-PDF-OK'
    tmoa.join(5)
    print('PASS text PDF extraction for DeepSeek and native PDF pass-through for GigaChat 4 MoA')
+   # Only attachments from the current user turn may become native files.
+   png_url='data:image/png;base64,'+base64.b64encode(b'\x89PNG\r\n\x1a\n'+b'historical-shot').decode('ascii')
+   historical=[
+       {'role':'user','content':[{'type':'text','text':'1 подход'},{'type':'image_url','image_url':{'url':png_url}}]},
+       {'role':'assistant','content':'Ответ по скриншоту'},
+       {'role':'user','content':[{'type':'text','text':'утверждаю'}]},
+       {'role':'user','content':'<system-reminder>\nTime sampled while preparing turn</system-reminder>'},
+   ]
+   def historical_runner():
+    with req('/claim',{}) as r: job=json.load(r)
+    assert job['files']==[],job['files']
+    assert '[Earlier attachment attachment-1.png omitted from this request]' in job['messages'][0]['content']
+    assert all('[See attached' not in m['content'] for m in job['messages'])
+    with req('/finish',{'id':job['id'],'result':'HISTORICAL-OK'}) as r: assert r.status==200
+   th=threading.Thread(target=historical_runner,daemon=True);th.start()
+   with req('/v1/chat/completions',{'model':'deepseek-v4.1-flash','messages':historical}) as r:
+    assert json.load(r)['choices'][0]['message']['content']=='HISTORICAL-OK'
+   th.join(5)
+   current_with_reminder=[
+       {'role':'user','content':[{'type':'text','text':'Новый скриншот'},{'type':'image_url','image_url':{'url':png_url}}]},
+       {'role':'user','content':'<system-reminder>\nTime sampled while preparing turn</system-reminder>'},
+   ]
+   def current_runner():
+    with req('/claim',{}) as r: job=json.load(r)
+    assert len(job['files'])==1 and job['files'][0]['filename']=='attachment-1.png'
+    assert '[See attached attachment-1.png]' in job['messages'][0]['content']
+    with req('/finish',{'id':job['id'],'result':'CURRENT-OK'}) as r: assert r.status==200
+   tcimg=threading.Thread(target=current_runner,daemon=True);tcimg.start()
+   with req('/v1/chat/completions',{'model':'deepseek-v4.1-flash','messages':current_with_reminder}) as r:
+    assert json.load(r)['choices'][0]['message']['content']=='CURRENT-OK'
+   tcimg.join(5)
+   print('PASS only current-turn attachments are sent; historical images become omitted markers')
    # Live status page (GET /), /status-data, and /progress heartbeat
    with urllib.request.urlopen(f'http://127.0.0.1:{port}/',timeout=10) as r:
     html=r.read().decode('utf-8')

@@ -728,13 +728,23 @@ class Server(BaseHTTPRequestHandler):
   if variant and variant not in levels.get(model,()): return self.send(400,{'error':{'message':'Unsupported reasoning level for this model.'}})
   msgs=d.get('messages')
   if not isinstance(msgs,list) or not msgs: return self.send(400,{'error':'messages required'})
+  def starts_user_turn(message):
+   if not isinstance(message,dict) or message.get('role')!='user': return False
+   content=message.get('content')
+   if isinstance(content,list):
+    if any(isinstance(part,dict) and part.get('type') in ('image_url','file') for part in content): return True
+    content='\n'.join(part.get('text','') for part in content if isinstance(part,dict) and part.get('type')=='text' and isinstance(part.get('text'),str))
+   return isinstance(content,str) and not content.lstrip().startswith('<system-reminder>')
+  turn_start=next((index for index in range(len(msgs)-1,-1,-1) if starts_user_turn(msgs[index])),0)
   clean=[]
   files=[]
   attachments=0
-  for m in msgs:
+  seen_attachments=0
+  for message_index,m in enumerate(msgs):
    if not isinstance(m,dict): return self.send(400,{'error':'invalid message'})
    role=m.get('role')
    c=m.get('content')
+   current_turn=message_index>=turn_start
    if isinstance(c,list):
     chunks=[]
     for part in c:
@@ -746,6 +756,15 @@ class Server(BaseHTTPRequestHandler):
      if not isinstance(url,str) or role not in ('user','tool'):
       return self.send(400,{'error':{'message':'Unsupported attachment. Supply a local PNG, JPEG, WebP or PDF file as a data URL.'}})
      match=re.fullmatch(r'data:(image/(?:png|jpeg|webp)|application/pdf'+(r'|audio/wav|video/mp4' if MEDIA_PROBE else '')+r');base64,([A-Za-z0-9+/=]+)',url)
+     if not current_turn:
+      seen_attachments+=1
+      if not match:
+       chunks.append(f'[Earlier attachment attachment-{seen_attachments} omitted from this request]')
+       continue
+      mime=match.group(1)
+      ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','application/pdf':'pdf','audio/wav':'wav','video/mp4':'mp4'}[mime]
+      chunks.append(f'[Earlier attachment attachment-{seen_attachments}.{ext} omitted from this request]')
+      continue
      if not match: return self.send(400,{'error':'Only inline PNG, JPEG, WebP and PDF data URLs are supported; remote URLs are not fetched.'})
      mime,encoded=match.groups()
      try: blob=base64.b64decode(encoded,validate=True)
@@ -753,8 +772,9 @@ class Server(BaseHTTPRequestHandler):
      valid=(mime=='audio/wav' and blob.startswith(b'RIFF') and blob[8:12]==b'WAVE') or (mime=='video/mp4' and blob[4:8]==b'ftyp') or (mime=='image/png' and blob.startswith(b'\x89PNG\r\n\x1a\n')) or (mime=='image/jpeg' and blob.startswith(b'\xff\xd8\xff')) or (mime=='image/webp' and blob.startswith(b'RIFF') and blob[8:12]==b'WEBP') or (mime=='application/pdf' and blob.startswith(b'%PDF-'))
      if not valid or len(blob)>5500000 or attachments>=4: return self.send(400,{'error':'Invalid file, file too large, or more than four attachments.'})
      attachments+=1
+     seen_attachments+=1
      ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','application/pdf':'pdf','audio/wav':'wav','video/mp4':'mp4'}[mime]
-     name=f'attachment-{attachments}.{ext}'
+     name=f'attachment-{seen_attachments}.{ext}'
      if mime=='application/pdf' and model!='gigachat-4-moa':
       try: extracted=extract_pdf_text(blob)
       except ValueError as err: return self.send(400,{'error':{'message':str(err)}})

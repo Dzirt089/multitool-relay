@@ -167,6 +167,27 @@ function closeJSONEnvelope(text){
   return text+stack.reverse().map(c=>c==="{"?"}":"]").join("");
 }
 
+function repairJSONStringEscapes(text){
+  let out="",quoted=false,escaped=false;
+  for(const ch of text){
+    if(!quoted){
+      out+=ch;
+      if(ch==='"')quoted=true;
+      continue;
+    }
+    if(escaped){
+      out+=ch==="'"?"'":"\\"+ch;
+      escaped=false;
+      continue;
+    }
+    if(ch==="\\"){escaped=true;continue;}
+    if(ch==='"')quoted=false;
+    out+=ch;
+  }
+  if(escaped)return null;
+  return out;
+}
+
 function decodeToolReply(text, tools, dialect, requireEnvelope=false, parallel=false, allowAlternate=false) {
   const input=text.trim();
   if(input.startsWith(answerPrefix)&&input.slice(answerPrefix.length).trim()) {
@@ -194,8 +215,10 @@ function decodeToolReply(text, tools, dialect, requireEnvelope=false, parallel=f
     const raw=fenced??wrapped??input;
     try {obj=JSON.parse(raw);}
     catch {
-      if(requireEnvelope&&(dialect==="DSML"||dialect==="GCML")){
-        const repaired=closeJSONEnvelope(raw);
+      const unescaped=repairJSONStringEscapes(raw);
+      if(unescaped!==null&&unescaped!==raw)try {obj=JSON.parse(unescaped);}catch {}
+      if(obj===undefined&&requireEnvelope&&(dialect==="DSML"||dialect==="GCML")){
+        const repaired=closeJSONEnvelope(unescaped??raw);
         if(repaired)try {obj=JSON.parse(repaired);}catch {}
       }
       if(obj===undefined&&(looksLikeCall||requireEnvelope)){

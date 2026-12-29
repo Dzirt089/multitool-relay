@@ -35,6 +35,7 @@ for (const fixture of [
   {name:"browser unavailable before discovery", first:"Cannot open the page: browser tools are not in the catalog.", retry:fresh, browser:true},
   {name:"ordinary prose", first:"I can answer this without the test tool."},
   {name:"explicit answer quotes a call", first:`FINAL_ANSWER: Example ${original}`, sent:`Example ${original}`},
+  {name:"escaped single quotes in JSON string", first:String.raw`{"call":{"name":"test_tool","arguments":{"value":"const x = \'a\';"}}}`, expected:{call:{name:"test_tool",arguments:{value:"const x = 'a';"}}}},
 ]) {
   const prompts = [], deltas = [], stages = [];
   let receive, usage;
@@ -69,7 +70,8 @@ for (const fixture of [
   if (fixture.error) await assert.rejects(execute, new RegExp(fixture.error));
   else {
     const result = await execute();
-    if (fixture.retry === fresh || fixture.expectedCall) assert.deepEqual(result, JSON.parse(fresh));
+    if (fixture.expected) assert.deepEqual(result, fixture.expected);
+    else if (fixture.retry === fresh || fixture.expectedCall) assert.deepEqual(result, JSON.parse(fresh));
     else if (fixture.retry === answer) assert.deepEqual(result, JSON.parse(answer));
     else assert.deepEqual(result, {answer:fixture.sent ?? fixture.first});
     assert.equal(usage?.total_tokens, fixture.retry ? 60 : 30);
