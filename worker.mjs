@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { run, measuredUsage, friendlyError } from "./engine.mjs";
+import { run, measuredUsage, friendlyError, getNativeDiagnostics } from "./engine.mjs";
 import { run as runLegacy } from "./legacy-engine.mjs";
 
 const root=fileURLToPath(new URL(".",import.meta.url));
@@ -19,13 +19,14 @@ const pulsesBySession=globalThis[pulseKey]??=(new Map());
 function progressWriter(send, active) {
   let chars=0, stage="generating", reasoning="", text="";
   let timer, sending, last=0, dirty=false, closed=false;
-  let firstReasoning, reasoningSpan, urgent=false;
+  let firstReasoning, reasoningSpan, urgent=false, nativeDiag;
   const flush=()=>{
     clearTimeout(timer);
     timer=undefined;
     if(!dirty || sending || !active()) return;
     const packet={chars,stage,reasoning,text};
     if(reasoningSpan!==undefined)packet.reasoning_span_ms=reasoningSpan;
+    if(nativeDiag!==undefined){packet.native=nativeDiag;nativeDiag=undefined;}
     urgent=false;
     dirty=false;
     reasoning=text="";
@@ -48,6 +49,10 @@ function progressWriter(send, active) {
     stage(value){
       if(closed)return;
       stage=value; dirty=true; flush();
+    },
+    native(info){
+      if(closed || !active())return;
+      nativeDiag=info; urgent=true; dirty=true; flush();
     },
     pulse(delta,kind){
       if(closed || !active())return;
@@ -139,7 +144,7 @@ export const AutoBridgeGlobal = async (ctx) => {
   globalThis[gateway]=true;
   process.once("exit",()=>{if(child) child.kill();});
   const executeJob=async(job)=>{
-    let watchdog,sessionID,pulseState,progress,stopped=false,checking=false,abortSent=false;
+    let watchdog,sessionID,pulseState,progress,stopped=false,checking=false,abortSent=false,nativeDiagnostic=null;
     try {
       const abortIfReady=()=>{
         if(stopped&&sessionID&&!abortSent&&typeof ctx.client.session.abort==="function"){
@@ -180,6 +185,7 @@ export const AutoBridgeGlobal = async (ctx) => {
       },
         assertActive:()=>{if(stopped)throw new Error("bridge_job_cancelled");}};
       control.assertActive();
+      control.reportNative=(info)=>{nativeDiagnostic=info;progress.native(info);};
       watchdog=setInterval(()=>void probe(),250);watchdog.unref?.();
       const listed=await ctx.client.provider.list({query:{directory:dir}});
       control.assertActive();
@@ -202,13 +208,13 @@ export const AutoBridgeGlobal = async (ctx) => {
       await progress.close();
       await probe();
       control.assertActive();
-      await req("/finish",{id:job.id,result:answer,usage});
+      await req("/finish",{id:job.id,result:answer,usage,diagnostic:nativeDiagnostic,nativeState:getNativeDiagnostics()});
       mark("answered",{model:job.model});
     } catch(e) {
       await progress?.close();
       if(stopped){mark("cancelled");return;}
       mark("error",{reason:String(e?.message||"unknown").replace(/[^a-zA-Z0-9 _.-]/g,"").slice(0,100)});
-      if(job?.id) try { await req("/finish",{id:job.id,result:{error:friendlyError(e)}},3000); } catch {}
+      if(job?.id) try { await req("/finish",{id:job.id,result:{error:friendlyError(e)},diagnostic:nativeDiagnostic,nativeState:getNativeDiagnostics()},3000); } catch {}
     } finally {
       if(sessionID && pulsesBySession.get(sessionID)===pulseState)pulsesBySession.delete(sessionID);
       clearInterval(watchdog);

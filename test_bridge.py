@@ -248,8 +248,8 @@ def test():
      job=json.load(r)
     assert job.get('dshNative') is True and job.get('dshSession')=='ses_dsh_test',job
     assert job['messages'][0]['content'].startswith('Task')
-    with req('/progress',{'id':job['id'],'stage':'generating','reasoning':'thinking...'}) as r: assert r.status==200
-    with req('/finish',{'id':job['id'],'result':'DSH-OK','usage':{'prompt_tokens':10,'completion_tokens':2,'total_tokens':12}}) as r: assert r.status==200
+    with req('/progress',{'id':job['id'],'stage':'generating','reasoning':'thinking...','native':{'path':'delta','reason':'ok','deltaMessages':2,'sessionReused':True}}) as r: assert r.status==200
+    with req('/finish',{'id':job['id'],'result':'DSH-OK','usage':{'prompt_tokens':10,'completion_tokens':2,'total_tokens':12},'diagnostic':{'path':'delta','reason':'ok','deltaMessages':2,'sessionReused':True},'nativeState':{'cacheSize':1,'sessionId':'ses_dsh_test','counters':{'delta':1},'last':{'path':'delta','reason':'ok'}}}) as r: assert r.status==200
    tdsh=threading.Thread(target=dsh_runner,daemon=True);tdsh.start()
    dsh_body={'model':'deepseek-v4.1-flash','stream':True,'messages':[{'role':'user','content':'Task for dsh'}],'stream_options':{'include_usage':True}}
    dsh_headers={'X-DSH-Native':'1','X-DSH-Session-ID':'ses_dsh_test'}
@@ -265,11 +265,16 @@ def test():
      if 'reasoning_content' in delta:seen_reasoning.append(delta['reasoning_content'])
    tdsh.join(5)
    assert seen_reasoning==['thinking...'],seen_reasoning
-   print('PASS DSH-native streaming carries reasoning_content progress')
+   with req('/monitor-data') as r:
+    dsh_diag=json.load(r)
+   assert dsh_diag['native_diagnostics']['stats']['delta']>=1,dsh_diag['native_diagnostics']
+   assert dsh_diag['native_diagnostics']['state']['sessionId']=='ses_dsh_test'
+   assert any((e.get('native') or {}).get('path')=='delta' for e in dsh_diag['history']),dsh_diag['history'][-1:]
+   print('PASS DSH-native streaming carries reasoning_content progress and diagnostics')
    # Live status page (GET /), /status-data, and /progress heartbeat
    with urllib.request.urlopen(f'http://127.0.0.1:{port}/',timeout=10) as r:
     html=r.read().decode('utf-8')
-    assert r.status==200 and 'MultiTool Relay' in html
+    assert r.status==200 and 'MultiTool Relay' in html and 'DSH-native' in html
    prog_ready=threading.Event(); prog_done=threading.Event()
    def prog_runner():
     with req('/claim',{}) as r: job=json.load(r)

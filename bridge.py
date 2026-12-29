@@ -16,6 +16,18 @@ jobs={}
 pending=deque()
 monitor_history=deque(maxlen=30)
 session_stats={'completed':0,'tools':0,'errors':0,'prompt_tokens':0,'completion_tokens':0,'total_tokens':0}
+native_stats={'delta':0,'full':0,'fallback':0,'delta_failed':0,'fallback_failed':0,'full_failed':0,'by_reason':{}}
+native_state={}
+NATIVE_PATHS=('delta','full','fallback','delta_failed','fallback_failed','full_failed')
+
+def note_native(native):
+ if not isinstance(native,dict):return
+ path=native.get('path'); reason=native.get('reason')
+ if isinstance(path,str) and path in NATIVE_PATHS:
+  native_stats[path]+=1
+  if isinstance(reason,str):
+   key=path+':'+reason[:80]
+   native_stats['by_reason'][key]=native_stats['by_reason'].get(key,0)+1
 lock=threading.Lock()
 has_job=threading.Condition(lock)
 keys={}
@@ -67,6 +79,8 @@ class Job:
  prompt_full:str=""
  origin_session:str=""
  origin_harness:str=""
+ native_diag:dict|None=None
+ native_state:dict|None=None
 
 def extract_pdf_text(blob,max_chars=120000):
  try:
@@ -257,6 +271,10 @@ STATUS_HTML=r"""<!doctype html>
   .lock{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#94a3b8;font-size:13px}
   code{background:#0f172a;padding:2px 6px;border-radius:6px;color:#38bdf8}
   .foot{font-size:12px;color:#64748b;display:flex;justify-content:space-between}
+  .reasons{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;font-size:12px;color:#94a3b8}
+  .reason{background:#0f172a;border:1px solid #1e293b;border-radius:7px;padding:3px 8px}
+  .reason.warn{border-color:#78350f;color:#fbbf24}
+  .reason.ok{border-color:#166534;color:#4ade80}
 </style>
 </head>
 <body>
@@ -273,6 +291,26 @@ STATUS_HTML=r"""<!doctype html>
       <div class="box"><div class="label">Символов</div><div id="chars" class="val">—</div></div>
       <div class="box"><div class="label">Пульс</div><div id="idle" class="val">—</div></div>
       <div class="box"><div class="label">Очередь</div><div id="queue" class="val">—</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="pane-head"><span>DSH-native диагностика</span><span id="nativeLast">—</span></div>
+    <div class="grid">
+      <div class="box"><div class="label">delta</div><div id="nDelta" class="val">0</div></div>
+      <div class="box"><div class="label">full</div><div id="nFull" class="val">0</div></div>
+      <div class="box"><div class="label">fallback</div><div id="nFallback" class="val">0</div></div>
+      <div class="box"><div class="label">delta failed</div><div id="nDeltaFailed" class="val">0</div></div>
+      <div class="box"><div class="label">fallback failed</div><div id="nFallbackFailed" class="val">0</div></div>
+      <div class="box"><div class="label">full failed</div><div id="nFullFailed" class="val">0</div></div>
+    </div>
+    <div id="nativeReasons" class="reasons"></div>
+    <div id="nativeState" class="reasons"></div>
+    <div class="reasons" style="display:block;margin-top:8px;line-height:1.45">
+      <b>Как читать:</b> <code>delta</code> — норма, продолжение той же сессии;
+      <code>full · no_session</code> — первый запрос/новый ключ сессии;
+      <code>full · prefix_mismatch / history_shorter / same_history</code> — DSH переписал или повторил историю (compaction/повтор хода), это ожидаемо;
+      <code>fallback · ошибка</code> — дельта не удалась, создана новая полная сессия, причина в <code>fallback</code> счётчике;
+      <code>delta_failed</code> — ошибка без fallback (<code>UPSTREAM_GATEWAY</code>, <code>UPSTREAM_LIMIT</code>, <code>CONTEXT_OVERFLOW</code>, отмена).
     </div>
   </div>
   <div id="liveWrap" class="streams">
@@ -332,9 +370,26 @@ async function tick(){
     const hist=d.history||[];
     document.getElementById('hcount').textContent=hist.length;
     const hc=document.getElementById('hist');
-    hc.innerHTML=hist.length?hist.slice().reverse().map(x=>
-      `<div class="row"><span class="ts">${esc(x.ts)}</span><span class="badge ${esc(x.kind)}">${x.kind==='tool'?'ИНСТРУМЕНТ':x.kind==='answer'?'ОТВЕТ':'ОШИБКА'}</span><span>${esc(x.detail)}</span></div>`
-    ).join(''):'<div class="row"><span class="ts">—</span><span>Пока нет выполненных шагов в этой сессии моста.</span></div>';
+    hc.innerHTML=hist.length?hist.slice().reverse().map(x=>{
+      const n=x.native||{};
+      const note=n.path?`<span class="reason ${n.path==='delta'?'ok':(n.path.includes('failed')||n.path==='fallback'?'warn':'')}">${esc(n.path)}${n.reason?' · '+esc(n.reason):''}${n.deltaMessages?' · '+esc(n.deltaMessages)+' новых':''}${n.error?' · '+esc(n.error):''}</span>`:'';
+      return `<div class="row"><span class="ts">${esc(x.ts)}</span><span class="badge ${esc(x.kind)}">${x.kind==='tool'?'ИНСТРУМЕНТ':x.kind==='answer'?'ОТВЕТ':'ОШИБКА'}</span><span>${esc(x.detail)}</span>${note}</div>`;
+    }).join(''):'<div class="row"><span class="ts">—</span><span>Пока нет выполненных шагов в этой сессии моста.</span></div>';
+    const nd=d.native_diagnostics||{}, ns=nd.stats||{}, nst=nd.state||{};
+    for(const [id,key] of [['nDelta','delta'],['nFull','full'],['nFallback','fallback'],['nDeltaFailed','delta_failed'],['nFallbackFailed','fallback_failed'],['nFullFailed','full_failed']])
+      document.getElementById(id).textContent=ns[key]??0;
+    const reasons=ns.by_reason||{};
+    document.getElementById('nativeReasons').innerHTML=Object.keys(reasons).length
+      ? Object.keys(reasons).sort().map(k=>`<span class="reason ${k.startsWith('delta:')?'ok':(k.includes('failed')||k.startsWith('fallback:')?'warn':'')}">${esc(k)} · ${esc(reasons[k])}</span>`).join('')
+      : '<span class="reason">Пока нет вызовов DSH-native</span>';
+    const stateBits=[];
+    if(nst.cacheSize!=null)stateBits.push(`кэш сессий: ${esc(nst.cacheSize)}`);
+    if(nst.sessionId)stateBits.push(`session: ${esc(nst.sessionId)}`);
+    if(nst.path)stateBits.push(`последний путь: ${esc(nst.path)}${nst.reason?' · '+esc(nst.reason):''}`);
+    for(const [k,v] of Object.entries(nst.counters||{}))if(v)stateBits.push(`${esc(k)}: ${esc(v)}`);
+    document.getElementById('nativeState').innerHTML=stateBits.length?stateBits.map(x=>`<span class="reason">${x}</span>`).join(''):'';
+    document.getElementById('nativeLast').textContent=nst.path?(nst.path+(nst.reason?' · '+nst.reason:'')):'—';
+    document.getElementById('nativeLast').title=nst.error?String(nst.error):'';
   }catch{
     document.getElementById('pill').className='pill warn';
     document.getElementById('state').textContent='Нет связи с мостом';
@@ -472,7 +527,7 @@ def reasoning_span_ms(job):
  if job.reasoning_first is None or job.reasoning_last is None:return None
  return min(2_147_483_647,max(0,round((job.reasoning_last-job.reasoning_first)*1000)))
 
-def record_history(kind,detail,model=None,variant=None,title='',duration_sec=0,usage=None,snippet='',prompt_full='',reasoning='',output_full='',job_id='',origin_session='',origin_harness='',reasoning_ms=None):
+def record_history(kind,detail,model=None,variant=None,title='',duration_sec=0,usage=None,snippet='',prompt_full='',reasoning='',output_full='',job_id='',origin_session='',origin_harness='',reasoning_ms=None,native=None):
  ts=time.strftime('%H:%M:%S')
  entry={
   'id':uuid.uuid4().hex[:12],
@@ -494,12 +549,14 @@ def record_history(kind,detail,model=None,variant=None,title='',duration_sec=0,u
   'reasoning_span_ms':reasoning_ms,
   'output_full':history_excerpt(output_full),
  }
+ if isinstance(native,dict):entry['native']=native
  with lock:
   monitor_history.append(entry)
   save_monitor_history()
   if kind=='answer': session_stats['completed']+=1
   elif kind=='tool': session_stats['tools']+=1
   elif kind=='error': session_stats['errors']+=1
+  note_native(native)
   if isinstance(usage,dict):
    session_stats['prompt_tokens']+=int(usage.get('prompt_tokens') or 0)
    session_stats['completion_tokens']+=int(usage.get('completion_tokens') or 0)
@@ -530,6 +587,8 @@ def build_status_snapshot(include_live=False):
     'elapsed_sec':max(0,int(now-cur.started_at)) if cur.started_at else 0,
     'idle_sec':max(0,int(now-cur.last_activity)) if cur.last_activity else 0,
     'chars':cur.chars,
+    'dshNative':bool(cur.payload.get('dshNative')),
+    'native':cur.native_diag,
    }
    if include_live:
     live={'reasoning':cur.reasoning_buf,'text':cur.text_buf}
@@ -557,9 +616,12 @@ def build_status_snapshot(include_live=False):
       'reasoning_span_ms':reasoning_span_ms(j),
       'text':j.text_buf[-4096:],
       'prompt_full':j.prompt_full,
+      'dshNative':bool(j.payload.get('dshNative')),
+      'native':j.native_diag,
      })
    hist=list(monitor_history)
    stats=dict(session_stats)
+   native_diag={'stats':{**native_stats,'by_reason':dict(native_stats['by_reason'])},'state':dict(native_state)}
    cfg={'idle_timeout':IDLE_TIMEOUT,'request_deadline':REQUEST_DEADLINE,'max_queue_wait':MAX_QUEUE_WAIT,'enabled':(ROOT/'enabled').is_file()}
  out={'status':'ok','models':list(MODELS),'worker':worker,'queue':{'queued':queued,'running':running,'capacity':4},'active':active}
  if include_live:
@@ -568,6 +630,7 @@ def build_status_snapshot(include_live=False):
   out['history_saved_locally']=history_storage_ok
   out['active_jobs']=active_jobs
   out['stats']=stats
+  out['native_diagnostics']=native_diag
   out['config']=cfg
  return out
 
@@ -595,7 +658,7 @@ class Server(BaseHTTPRequestHandler):
    snapshot=build_status_snapshot(True)
    for job in snapshot['active_jobs']:
     job.pop('origin_session',None);job.pop('origin_harness',None);job.pop('reasoning_span_ms',None)
-   snapshot['history']=[{k:e.get(k) for k in ('ts','kind','detail')} for e in snapshot['history']]
+   snapshot['history']=[{k:e.get(k) for k in ('ts','kind','detail','native')} for e in snapshot['history']]
    return self.send(200,snapshot)
   if not self.auth(): return self.send(401,{'error':'unauthorized'})
   if self.path=='/monitor-data':
@@ -666,6 +729,8 @@ class Server(BaseHTTPRequestHandler):
      if isinstance(r_chunk,str) and r_chunk and job.payload.get('dshNative') and job.stream:
       try: job.replies.put_nowait(('reasoning',r_chunk))
       except queue.Full: pass
+     native=d.get('native')
+     if isinstance(native,dict): job.native_diag=native
     elif self.path=='/delta':
      delta=d.get('delta')
      if not job.stream or not isinstance(delta,str) or not delta or len(delta)>262144:
@@ -683,6 +748,10 @@ class Server(BaseHTTPRequestHandler):
      if not isinstance(answer,(str,dict)) or not answer:
       status,payload=400,{'error':'invalid result'}
      else:
+      if isinstance(d.get('diagnostic'),dict): job.native_diag=d['diagnostic']
+      if isinstance(d.get('nativeState'),dict):
+       job.native_state=d['nativeState']
+       native_state.clear(); native_state.update(d['nativeState'])
       try:
        job.replies.put_nowait(('end',(answer,valid_usage(d.get('usage')))))
        job.phase='done'
@@ -892,7 +961,7 @@ class Server(BaseHTTPRequestHandler):
    elapsed=max(0,int(time.monotonic()-(job.started_at or began)))
    record_history(kind,f'{model}: {detail}',model=model,variant=variant,title=job_title,
                   duration_sec=elapsed,usage=usage,snippet=snippet,job_id=jid,
-                  prompt_full=prompt_full,reasoning=job.reasoning_buf,output_full=output,origin_session=job.origin_session,origin_harness=job.origin_harness,reasoning_ms=reasoning_span_ms(job))
+                  prompt_full=prompt_full,reasoning=job.reasoning_buf,output_full=output,origin_session=job.origin_session,origin_harness=job.origin_harness,reasoning_ms=reasoning_span_ms(job),native=job.native_diag)
    recorded=True
   def fail(code,message,label='bridge_error'):
    record_step('error',label,message,job.text_buf)

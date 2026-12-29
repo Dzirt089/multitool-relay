@@ -138,7 +138,7 @@ class IsolatedEntrypointTests(unittest.TestCase):
             out = json.loads(result.stdout)
             self.assertEqual([r["id"] for r in out["sessions"]], ["mcp:fixture"])
             self.assertEqual([r["state"] for r in out["apps"]], ["unknown"])
-            self.assertIn("OpenCode", out["issues"])
+            self.assertEqual(out["issues"], [])
             self.assertFalse((root / "userdata" / "statev2.sqlite").exists())
 
 

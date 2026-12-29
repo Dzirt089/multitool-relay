@@ -2500,7 +2500,7 @@ namespace MultiToolRelayWidget
 
         // Unpackaged widgets can read public release tags only. Only an installed
         // matching Setup can verify signed manifests or change the installation.
-        private const string WidgetVersion="0.1.0-beta.28";
+        private const string WidgetVersion="0.1.0-beta.29";
         private const string ReleasePage="https://github.com/Dzirt089/multitool-relay/releases";
         private volatile bool autoUpdate;
         private bool notifyUpdates=true, supportsUpdates, checkingUpdate;
@@ -3076,7 +3076,7 @@ namespace MultiToolRelayWidget
         }
 
 
-        private TextBlock settingsHealth;
+        private TextBlock settingsHealth,nativeDiag;
         private Border SettingsCard(UIElement child, string id)
         {
             var card=Box(child,BrushFromHex("#141518"),12,new Thickness(10,4,10,4));
@@ -3161,6 +3161,10 @@ namespace MultiToolRelayWidget
                 times[k++]=b;opts.Children.Add(b);
             }
             var rail=SettingsChoices(opts);rail.Margin=new Thickness(0,0,0,5);bridge.Children.Add(rail);
+            nativeDiag=Label("",11,Soft);nativeDiag.TextWrapping=TextWrapping.Wrap;
+            nativeDiag.Margin=new Thickness(2,3,2,1);
+            AutomationProperties.SetAutomationId(nativeDiag,"relay-native-diagnostics");
+            bridge.Children.Add(nativeDiag);
             body.Children.Add(SettingsCard(bridge,"relay-settings-bridge"));
 
             var actions=Stack(false);
@@ -4886,6 +4890,25 @@ namespace MultiToolRelayWidget
                 var diagnostics="Relay  "+(offline?"—":"OK")+"    /    Desktop  "+(desktop?"OK":"—")+"    /    Worker  "+GetStr(GetDict(snap,"worker"),"stage","—")
                     +"\n127.0.0.1:"+_port+"    ·    "+T("Тайм-аут ","Timeout ")+(timeout==0?"—":timeout+T(" с","s"));
                 AutomationProperties.SetHelpText(settingsHealth,diagnostics);
+                if(nativeDiag!=null){
+                    var nd=GetDict(snap,"native_diagnostics");var ns=GetDict(nd,"stats");var nst=GetDict(nd,"state");
+                    if(offline || ns==null){nativeDiag.Text="DSH-native  ·  —";AutomationProperties.SetHelpText(nativeDiag,"Relay offline");}
+                    else{
+                        int df=GetInt(ns,"delta_failed",0),ff=GetInt(ns,"fallback_failed",0),uf=GetInt(ns,"full_failed",0);
+                        nativeDiag.Text="DSH-native  ·  delta "+GetInt(ns,"delta",0)+"  ·  full "+GetInt(ns,"full",0)+
+                            "  ·  fallback "+GetInt(ns,"fallback",0)+"  ·  ошибок "+(df+ff+uf);
+                        var details=new StringBuilder();
+                        if(nst!=null){
+                            details.Append("Кэш сессий: ").Append(GetInt(nst,"cacheSize",0));
+                            if(GetStr(nst,"sessionId","")!="")details.Append("  ·  ").Append(GetStr(nst,"sessionId",""));
+                            if(GetStr(nst,"path","")!="")details.Append("\nПоследний путь: ").Append(GetStr(nst,"path","")).Append("  ·  ").Append(GetStr(nst,"reason",""));
+                            if(GetStr(nst,"error","")!="")details.Append("\nОшибка: ").Append(GetStr(nst,"error",""));
+                        }
+                        var reasons=GetDict(ns,"by_reason");
+                        if(reasons!=null)foreach(var kv in reasons){details.Append("\n").Append(kv.Key).Append(": ").Append(kv.Value);}
+                        AutomationProperties.SetHelpText(nativeDiag,details.ToString());
+                    }
+                }
                 int i=0;
                 foreach(int seconds in new int[]{60,180,300,600}) {
                     var b=(StateButton)times[i++]; b.UpdateActive(timeout==seconds); b.Background=timeout==seconds?Layer:Clear;

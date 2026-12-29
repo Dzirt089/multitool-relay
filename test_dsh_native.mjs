@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {run,clearSessionCache,sessionCachePolicy} from "./engine.mjs";
+import {run,clearSessionCache,sessionCachePolicy,getNativeDiagnostics} from "./engine.mjs";
 
 const model="deepseek-v4.1-flash";
 const models=[{providerID:"deepseek",modelID:model,variants:["max"]}];
@@ -32,7 +32,11 @@ const job1={model,variant:"max",stream:false,dshNative:true,dshSession:"dsh-1",t
 
 clearSessionCache();
 const h=makeCtx();
-const first=await run(h.ctx,".",job1,models,()=>{});
+const diagBaseline=getNativeDiagnostics();
+const diagBefore=diagBaseline.counters;
+let reported=[];
+const noop=()=>{};
+const first=await run(h.ctx,".",job1,models,noop,()=>()=>{},async()=>{},noop,{reportNative:info=>reported.push(info)});
 assert.equal(first.call.name,"bash");
 assert.equal(h.creates,1);
 assert.match(h.prompts[0].body.parts[0].text,/Check git|conversation/i);
@@ -43,13 +47,21 @@ const history2=[
   {role:"tool",tool_call_id:"call_1",content:"clean"},
   {role:"user",content:"Теперь итог"},
 ];
-const second=await run(h.ctx,".",{...job1,messages:history2},models,()=>{});
+const second=await run(h.ctx,".",{...job1,messages:history2},models,noop,()=>()=>{},async()=>{},noop,{reportNative:info=>reported.push(info)});
 assert.equal(second.answer,"Все готово.");
 assert.equal(h.creates,1,"must reuse the OpenCode session");
 assert.equal(h.prompts.length,2);
 assert.match(h.prompts[1].body.parts[0].text,/Continuation/);
 assert.match(h.prompts[1].body.parts[0].text,/Теперь итог/);
 assert.ok(!h.prompts[1].body.parts[0].text.includes("Разбери проект"));
+let diag=getNativeDiagnostics();
+assert.equal(diag.counters.full-diagBefore.full,1);
+assert.equal(diag.counters.delta-diagBefore.delta,1);
+assert.equal((diag.fullReasons.no_session||0)-(diagBaseline.fullReasons.no_session||0),1);
+assert.equal(diag.last.path,"delta");assert.equal(diag.last.reason,"ok");assert.equal(diag.last.sessionReused,true);
+assert.ok(diag.last.deltaMessages>0);
+assert.ok(reported.some(x=>x.path==="full" && x.reason==="no_session"));
+assert.ok(reported.some(x=>x.path==="delta" && x.reason==="ok"));
 console.log("PASS DSH session cache reuses one OpenCode session with delta history");
 
 const history3=[
@@ -57,9 +69,14 @@ const history3=[
   {role:"assistant",content:"Все готово."},
   {role:"user",content:"Ещё шаг"},
 ];
-const third=await run(h.ctx,".",{...job1,messages:history3},models,()=>{});
+const third=await run(h.ctx,".",{...job1,messages:history3},models,noop,()=>()=>{},async()=>{},noop,{reportNative:info=>reported.push(info)});
 assert.equal(third.answer,"Fallback done.");
 assert.equal(h.creates,2,"fallback after native path failure must create a fresh session");
+diag=getNativeDiagnostics();
+assert.equal(diag.counters.fallback-diagBefore.fallback,1);
+assert.equal(diag.last.path,"fallback");assert.ok(diag.last.reason);
+assert.ok(Object.values(diag.fallbackReasons).reduce((a,b)=>a+b,0)>=1);
+assert.ok(reported.some(x=>x.path==="fallback"));
 console.log("PASS native-path failure falls back to full JSON path");
 
 // A long-running session (8+ hours) with pauses keeps its OpenCode session:

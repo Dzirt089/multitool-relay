@@ -1,5 +1,7 @@
 import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import call, patch
 import relay_sessions as relay
 
@@ -103,9 +105,14 @@ class KompikListTests(unittest.TestCase):
             insert into {p}provider_threads values
                 ('multitool-opencode','{{"nativeThreadRef":{{"nativeId":"ses_linked"}}}}');
         """)
-        with patch.object(relay, "database", return_value=db), \
-             patch.object(relay, "t3_request", side_effect=AssertionError):
-            sessions, projects, linked = relay.t3_list(metadata_only=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "userdata"
+            state.mkdir()
+            (state / "statev2.sqlite").write_bytes(b"")
+            with patch.object(relay, "T3", Path(tmp)), \
+                 patch.object(relay, "database", return_value=db), \
+                 patch.object(relay, "t3_request", side_effect=AssertionError):
+                sessions, projects, linked = relay.t3_list(metadata_only=True)
         self.assertEqual(sessions, [dict(client="T3", id="t3_a", model="flash",
                                          provider="multitool-opencode", state="ask", updated=500)])
         self.assertEqual(projects, [])
