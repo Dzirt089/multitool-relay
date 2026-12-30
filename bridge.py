@@ -11,7 +11,7 @@ from referencing import Registry
 from pypdf import PdfReader
 PORT=int(os.environ.get("MT_BRIDGE_PORT","37923"))
 MEDIA_PROBE=False
-MODELS=('deepseek-v4.1-flash','deepseek-v4-flash','gigachat-4','gigachat-4-moa')
+MODELS=('deepseek-v4.1-flash','multitool-fast','deepseek-v4-flash','gigachat-4','gigachat-4-moa')
 jobs={}
 pending=deque()
 monitor_history=deque(maxlen=30)
@@ -41,8 +41,9 @@ REQUEST_DEADLINE=int(os.environ.get("MT_BRIDGE_REQUEST_DEADLINE","0"))
 SSE_HEADER_GRACE=2.0
 SSE_KEEPALIVE_INTERVAL=5.0
 IDLE_TIMEOUT=int(os.environ.get("MT_BRIDGE_IDLE_TIMEOUT","300"))
+PARALLEL_REQUESTS=int(os.environ.get("MT_BRIDGE_PARALLEL_REQUESTS","4"))
 def load_runtime_timeouts():
- global MAX_QUEUE_WAIT,REQUEST_DEADLINE,IDLE_TIMEOUT
+ global MAX_QUEUE_WAIT,REQUEST_DEADLINE,IDLE_TIMEOUT,PARALLEL_REQUESTS
  try: cfg=json.loads((ROOT/'runtime.json').read_text(encoding='utf-8'))
  except (OSError,ValueError): return
  if not isinstance(cfg,dict): return
@@ -52,6 +53,8 @@ def load_runtime_timeouts():
   REQUEST_DEADLINE=cfg['request_deadline']
  if 'MT_BRIDGE_IDLE_TIMEOUT' not in os.environ and type(cfg.get('idle_timeout')) is int and 30<=cfg['idle_timeout']<=1800:
   IDLE_TIMEOUT=cfg['idle_timeout']
+ if 'MT_BRIDGE_PARALLEL_REQUESTS' not in os.environ and type(cfg.get('parallel_requests')) is int and 1<=cfg['parallel_requests']<=16:
+  PARALLEL_REQUESTS=cfg['parallel_requests']
 load_runtime_timeouts()
 @dataclass
 class Job:
@@ -291,7 +294,7 @@ STATUS_HTML=r"""<!doctype html>
       <div class="box"><div class="label">Время</div><div id="elapsed" class="val">—</div></div>
       <div class="box"><div class="label">Символов</div><div id="chars" class="val">—</div></div>
       <div class="box"><div class="label">Пульс</div><div id="idle" class="val">—</div></div>
-      <div class="box"><div class="label">Очередь</div><div id="queue" class="val">—</div></div>
+      <div class="box"><div class="label">Очередь · вып. / слоты / ждут</div><div id="queue" class="val">—</div></div>
     </div>
   </div>
   <div class="card">
@@ -361,7 +364,7 @@ async function tick(){
       document.getElementById('chars').textContent='—';
       document.getElementById('idle').textContent='—';
     }
-    document.getElementById('queue').textContent=`${d.queue.running} / ${d.queue.queued}`;
+    document.getElementById('queue').textContent=`${d.queue.running} / ${d.queue.slots ?? '—'} / ${d.queue.queued}`;
     document.getElementById('updated').textContent=new Date().toLocaleTimeString('ru-RU');
     const r=(d.live&&d.live.reasoning)||'', t=(d.live&&d.live.text)||'';
     document.getElementById('rlen').textContent=r.length?`${r.length} симв.`:'—';
@@ -623,8 +626,8 @@ def build_status_snapshot(include_live=False):
    hist=list(monitor_history)
    stats=dict(session_stats)
    native_diag={'stats':{**native_stats,'by_reason':dict(native_stats['by_reason'])},'state':dict(native_state)}
-   cfg={'idle_timeout':IDLE_TIMEOUT,'request_deadline':REQUEST_DEADLINE,'max_queue_wait':MAX_QUEUE_WAIT,'enabled':(ROOT/'enabled').is_file()}
-  out={'status':'ok','models':list(MODELS),'worker':worker,'queue':{'queued':queued,'running':running,'capacity':GATE_CAPACITY},'active':active}
+   cfg={'idle_timeout':IDLE_TIMEOUT,'request_deadline':REQUEST_DEADLINE,'max_queue_wait':MAX_QUEUE_WAIT,'parallel_requests':PARALLEL_REQUESTS,'enabled':(ROOT/'enabled').is_file()}
+  out={'status':'ok','models':list(MODELS),'worker':worker,'queue':{'queued':queued,'running':running,'slots':PARALLEL_REQUESTS,'capacity':GATE_CAPACITY},'active':active}
  if include_live:
   out['live']=live
   out['history']=hist
@@ -758,6 +761,7 @@ class Server(BaseHTTPRequestHandler):
       try:
        job.replies.put_nowait(('end',(answer,valid_usage(d.get('usage')))))
        job.phase='done'
+       payload['queued']=sum(1 for x in jobs.values() if x.phase=='queued')
       except queue.Full:status,payload=429,{'error':'stream buffer full'}
    return self.send(status,payload)
   if self.path=='/cancel':
@@ -782,9 +786,9 @@ class Server(BaseHTTPRequestHandler):
    if target!='all' and len(matches)>1:return self.send(409,{'error':'ambiguous job id'})
    return self.send(200,{'status':'ok','cancelled':cancelled})
   if self.path=='/config':
-   global IDLE_TIMEOUT,REQUEST_DEADLINE,MAX_QUEUE_WAIT
+   global IDLE_TIMEOUT,REQUEST_DEADLINE,MAX_QUEUE_WAIT,PARALLEL_REQUESTS
    updates={}
-   for key,lo,hi in (('idle_timeout',30,1800),('request_deadline',60,86400),('max_queue_wait',30,1800)):
+   for key,lo,hi in (('idle_timeout',30,1800),('request_deadline',60,86400),('max_queue_wait',30,1800),('parallel_requests',1,16)):
     if key in d:
      val=d[key]
      valid_zero=(key=='request_deadline' and val==0)
@@ -797,13 +801,14 @@ class Server(BaseHTTPRequestHandler):
      if 'idle_timeout' in updates: IDLE_TIMEOUT=updates['idle_timeout']
      if 'request_deadline' in updates: REQUEST_DEADLINE=updates['request_deadline']
      if 'max_queue_wait' in updates: MAX_QUEUE_WAIT=updates['max_queue_wait']
+     if 'parallel_requests' in updates: PARALLEL_REQUESTS=updates['parallel_requests']
      rt_path=ROOT/'runtime.json'
      try: rt=json.loads(rt_path.read_text(encoding='utf-8')) if rt_path.is_file() else {}
      except (OSError,ValueError): rt={}
      if not isinstance(rt,dict): rt={}
      rt.update(updates)
      rt_path.write_text(json.dumps(rt,indent=2),encoding='utf-8')
-   return self.send(200,{'status':'ok','idle_timeout':IDLE_TIMEOUT,'request_deadline':REQUEST_DEADLINE,'max_queue_wait':MAX_QUEUE_WAIT})
+   return self.send(200,{'status':'ok','idle_timeout':IDLE_TIMEOUT,'request_deadline':REQUEST_DEADLINE,'max_queue_wait':MAX_QUEUE_WAIT,'parallel_requests':PARALLEL_REQUESTS})
   anthropic=self.path=='/v1/messages'
   if self.path not in ('/v1/chat/completions','/v1/messages'): return self.send(404,{'error':'not found'})
   if anthropic:
@@ -812,7 +817,7 @@ class Server(BaseHTTPRequestHandler):
   model=d.get('model')
   if model not in MODELS: return self.send(404,{'error':{'message':'Model not found.'}})
   variant=self.headers.get('X-MultiTool-Variant') or None
-  levels={'deepseek-v4.1-flash':('low','medium','high','max'),'deepseek-v4-flash':('low','medium','high','max'),'gigachat-4':('low','high')}
+  levels={'deepseek-v4.1-flash':('low','medium','high','max'),'multitool-fast':('low','medium','high','max'),'deepseek-v4-flash':('low','medium','high','max'),'gigachat-4':('low','high')}
   if variant and variant not in levels.get(model,()): return self.send(400,{'error':{'message':'Unsupported reasoning level for this model.'}})
   msgs=d.get('messages')
   if not isinstance(msgs,list) or not msgs: return self.send(400,{'error':'messages required'})
@@ -1064,10 +1069,20 @@ class Server(BaseHTTPRequestHandler):
      if content[len(emitted):]: chunk({'content':content[len(emitted):]})
     else:
      start()
-     if 'tool_calls' in delta: chunk({'tool_calls':[dict(x,index=i) for i,x in enumerate(delta['tool_calls'])]})
+     if 'tool_calls' in delta:
+      if job.payload.get('dshNative'):
+       # DSH-native: stream id/name first, then argument fragments (OpenAI delta.tool_calls semantics).
+       for i,call in enumerate(delta['tool_calls']):
+        chunk({'tool_calls':[{'index':i,'id':call['id'],'type':'function','function':{'name':call['function']['name'],'arguments':''}}]})
+       for i,call in enumerate(delta['tool_calls']):
+        args=call['function']['arguments']
+        for offset in range(0,len(args),1024):
+         chunk({'tool_calls':[{'index':i,'function':{'arguments':args[offset:offset+1024]}}]})
+      else:
+       chunk({'tool_calls':[dict(x,index=i) for i,x in enumerate(delta['tool_calls'])]})
      elif delta.get('content'): chunk({'content':delta['content']})
     chunk({},finish)
-    if usage and isinstance(d.get('stream_options'),dict) and d['stream_options'].get('include_usage') is True:
+    if usage and (job.payload.get('dshNative') or (isinstance(d.get('stream_options'),dict) and d['stream_options'].get('include_usage') is True)):
      sse({**base,'object':'chat.completion.chunk','choices':[],'usage':usage})
     sse('[DONE]')
     return

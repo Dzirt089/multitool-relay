@@ -119,7 +119,23 @@ export const AutoBridgeGlobal = async (ctx) => {
   const address="http://127.0.0.1:"+port;
 
   const headers={Authorization:"Bearer "+key,"Content-Type":"application/json"};
-  const slots=settings.parallel_requests===1?1:2;
+  const DEFAULT_SLOTS=4,MAX_SLOTS=16;
+  const clampSlots=value=>Math.max(1,Math.min(MAX_SLOTS,Math.trunc(Number(value)||DEFAULT_SLOTS)));
+  let slots=clampSlots(settings.parallel_requests);
+  const readSlots=()=>{
+    try{return clampSlots(JSON.parse(readFileSync(join(root,"runtime.json"),"utf8")).parallel_requests);}
+    catch{return slots;}
+  };
+  const refreshSlots=()=>{
+    const next=readSlots();
+    if(next===slots)return;
+    slots=next;
+    try{
+      const current=JSON.parse(readFileSync(join(root,"status.json"),"utf8"));
+      if(current && typeof current==="object")
+        writeFileSync(join(root,"status.json"),JSON.stringify({...current,parallel_requests:slots}));
+    }catch{}
+  };
   const active=new Set();
   // Allow only one claim poll at a time, but never await generation under that lock.
   let child=null, claiming=false;
@@ -144,7 +160,7 @@ export const AutoBridgeGlobal = async (ctx) => {
   globalThis[gateway]=true;
   process.once("exit",()=>{if(child) child.kill();});
   const executeJob=async(job)=>{
-    let watchdog,sessionID,pulseState,progress,stopped=false,checking=false,abortSent=false,nativeDiagnostic=null;
+    let watchdog,sessionID,pulseState,progress,stopped=false,checking=false,abortSent=false,nativeDiagnostic=null,moreQueued=false;
     try {
       const abortIfReady=()=>{
         if(stopped&&sessionID&&!abortSent&&typeof ctx.client.session.abort==="function"){
@@ -194,34 +210,39 @@ export const AutoBridgeGlobal = async (ctx) => {
         // Do not replace a valid catalog with [] on a transient SDK error.
         throw new Error("native_catalog_unavailable",{cause:listed?.error});
       }
-      const matches=(response?.all||[]).filter(p=>["deepseek","gigachat"].includes(p.id)&&(response.connected||[]).includes(p.id)).flatMap(p=>Object.keys(p.models||{}).filter(m=>/^(?:deepseek-v4(?:\.1)?-flash|GigaChat-4(?:-(?:Reasoning|MoA))?|GigaChat-3\.5-(?:Ultra-Reasoning|432B-A28B))$/i.test(m)).map(m=>({providerID:p.id,modelID:m,name:p.models[m]?.name,variants:Object.keys(p.models[m]?.variants??{})})));
+      const matches=(response?.all||[]).filter(p=>["deepseek","gigachat"].includes(p.id)&&(response.connected||[]).includes(p.id)).flatMap(p=>Object.keys(p.models||{}).filter(m=>/^(?:deepseek-v4(?:\.1)?-flash|multitool-fast|GigaChat-4(?:-(?:Reasoning|MoA))?|GigaChat-3\.5-(?:Ultra-Reasoning|432B-A28B))$/i.test(m)).map(m=>({providerID:p.id,modelID:m,name:p.models[m]?.name,variants:Object.keys(p.models[m]?.variants??{})})));
       writeFileSync(join(root,"variant-catalog.json"),JSON.stringify(matches));
       const watch=async(id,receive)=>{
         receive.seen=new Set();
         subscribers.set(id,receive);
         return ()=>subscribers.delete(id);
       };
-      const execute=["deepseek-v4.1-flash","deepseek-v4-flash","gigachat-4-moa"].includes(job.model)?run:runLegacy;
+      const execute=["deepseek-v4.1-flash","deepseek-v4-flash","multitool-fast","gigachat-4-moa"].includes(job.model)?run:runLegacy;
       let usage;
       const answer=await execute(ctx,dir,job,matches,markJob,watch,
         (delta)=>req("/delta",{id:job.id,delta},3000),(...attempts)=>{usage=measuredUsage(...attempts);},control);
       await progress.close();
       await probe();
       control.assertActive();
-      await req("/finish",{id:job.id,result:answer,usage,diagnostic:nativeDiagnostic,nativeState:getNativeDiagnostics()});
+      const done=await req("/finish",{id:job.id,result:answer,usage,diagnostic:nativeDiagnostic,nativeState:getNativeDiagnostics()});
+      moreQueued=Number(done?.queued)>0;
       mark("answered",{model:job.model});
     } catch(e) {
       await progress?.close();
-      if(stopped){mark("cancelled");return;}
-      mark("error",{reason:String(e?.message||"unknown").replace(/[^a-zA-Z0-9 _.-]/g,"").slice(0,100)});
-      if(job?.id) try { await req("/finish",{id:job.id,result:{error:friendlyError(e)},diagnostic:nativeDiagnostic,nativeState:getNativeDiagnostics()},3000); } catch {}
+      if(stopped){mark("cancelled");}
+      else {
+        mark("error",{reason:String(e?.message||"unknown").replace(/[^a-zA-Z0-9 _.-]/g,"").slice(0,100)});
+        if(job?.id) try { const done=await req("/finish",{id:job.id,result:{error:friendlyError(e)},diagnostic:nativeDiagnostic,nativeState:getNativeDiagnostics()},3000); moreQueued=Number(done?.queued)>0; } catch {}
+      }
     } finally {
       if(sessionID && pulsesBySession.get(sessionID)===pulseState)pulsesBySession.delete(sessionID);
       clearInterval(watchdog);
       active.delete(job.id);
     }
+    return moreQueued;
   };
   const tick=async()=>{
+    refreshSlots();
     if(claiming || active.size>=slots || !existsSync(join(root,"enabled")))return;
     claiming=true;
     let job;
@@ -236,7 +257,9 @@ export const AutoBridgeGlobal = async (ctx) => {
       if(!active.size)mark("error",{reason:String(e?.message||"claim_failed").replace(/[^a-zA-Z0-9 _.-]/g,"").slice(0,100)});
       return;
     }finally{claiming=false;}
-    await executeJob(job);
+    const moreQueued=await executeJob(job);
+    refreshSlots();
+    if(moreQueued || active.size>0) void tick();
   };
   setInterval(()=>void tick(),1200).unref?.();
   return hook;

@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix="mt-r7-install-") as d:
     base1=oc.read_bytes(); base2=multi.read_bytes()
     run()
     a=read(oc)
-    assert len(a['providers']['multitool-local']['models'])==4
+    assert len(a['providers']['multitool-local']['models'])==5
     good_profile=oc.read_bytes()
     bad_ref=read(oc)
     bad_ref['providers']['multitool-local']['settings']['apiKey']='{file:missing.key}'
@@ -93,6 +93,10 @@ with tempfile.TemporaryDirectory(prefix="mt-r7-install-") as d:
     assert a['providers']['multitool-local']['models']['deepseek-v4.1-flash']['limit']=={'context':512000,'output':8192}
     for model in ('deepseek-v4-flash','gigachat-4','gigachat-4-moa'):
         assert a['providers']['multitool-local']['models'][model]['limit']=={'context':65536,'output':8192}
+    fast=a['providers']['multitool-local']['models']['multitool-fast']
+    assert fast['name']=='MultiTool Fast' and fast['limit']=={'context':512000,'input':480000,'output':32000}
+    assert [v['id'] for v in fast['variants']]==['low','medium','high','max']
+    assert fast['capabilities']['reasoning']=={'supported':True,'effort':['low','medium','high','max']}
     print('PASS clean installation',flush=True)
     if len(sys.argv)>1:
         check_opencode_cli(Path(sys.argv[1]).resolve(strict=True),home,root,env)

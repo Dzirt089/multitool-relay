@@ -19,12 +19,13 @@ CREDENTIAL_REF = "MULTITOOL_RELAY_KEY"
 RELAY_BASE_URL = "http://127.0.0.1:37923/v1"
 DEFAULT_PROFILE = "desktop"
 
-# Only the model verified against the current MultiTool Desktop catalog.
+# Models exposed by the current MultiTool Desktop catalog.
 # The relay API may expose other IDs, but DSH should not offer a model that
 # the installed MultiTool build cannot complete (e.g. GigaChat provider 404).
 # (id, display name, context window, max output tokens)
 MODELS = (
     ("deepseek-v4.1-flash", "MultiTool DeepSeek V4.1 Flash", 512000, 8192),
+    ("multitool-fast", "MultiTool Fast", 512000, 32000),
 )
 
 _PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")

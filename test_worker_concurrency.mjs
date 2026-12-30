@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {mkdtempSync,copyFileSync,writeFileSync,rmSync} from "node:fs";
+import {mkdtempSync,copyFileSync,writeFileSync,readFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {pathToFileURL} from "node:url";
@@ -86,7 +86,7 @@ async function runTest(slots){
     assert.deepEqual(aborts,[sid1]);
     assert.equal(completed.has("1"),false,"cancelled job must not finish");
     assert.equal(active.get("2"),sid2);
-    await until(()=>{tick();return active.has("3");});
+    await until(()=>active.has("3"));
     await until(()=>frames.get("3")?.some(x=>x.reasoning));
     await signal(sid1,"reasoning","stale-cross-session","late");
     known.get(active.get("3")).finish();
@@ -105,7 +105,71 @@ async function runTest(slots){
     rmSync(fixture,{recursive:true,force:true});
   }
 }
+async function runParallelSettingsTest(){
+  const fixture=mkdtempSync(join(tmpdir(),"relay-worker-settings-"));
+  const restore={fetch:globalThis.fetch,setInterval:globalThis.setInterval};
+  let tick,hook,n=0,claimed=0;
+  const active=new Map(),known=new Map(),completed=new Map();
+  try {
+    for(const f of ["worker.mjs","engine.mjs","legacy-engine.mjs"])
+      copyFileSync(new URL("./"+f,import.meta.url),join(fixture,f));
+    writeFileSync(join(fixture,"enabled"),"");
+    writeFileSync(join(fixture,"local.key"),"synthetic");
+    writeFileSync(join(fixture,"runtime.json"),"{}");
+    globalThis.setInterval=(fn,ms)=>{if(ms===1200)tick=fn;return {unref(){}};};
+    globalThis.fetch=async(url,opts)=>{
+      const body=JSON.parse(opts?.body??"{}");
+      let data={};
+      switch(new URL(url).pathname){
+        case "/claim":
+          claimed++;
+          data={status:"job",id:String(claimed),model:"deepseek-v4.1-flash",stream:true,
+            messages:[{role:"user",content:"settings-"+claimed}]};
+          break;
+        case "/status":data={status:"running"};break;
+        case "/finish":completed.set(body.id,body);break;
+      }
+      return {ok:true,json:async()=>data};
+    };
+    const worker=await import(pathToFileURL(join(fixture,"worker.mjs")).href);
+    hook=await worker.AutoBridgeGlobal({directory:join(fixture,"workspace"),client:{
+      provider:{list:async()=>({data:{connected:["deepseek"],all:[{id:"deepseek",models:{"deepseek-v4.1-flash":{}}}]}})},
+      session:{
+        create:async()=>({data:{id:"s"+(++n)}}),
+        prompt:async({path:{id:sid},body})=>{
+          const id=body.parts[0].text.split("-").at(-1);
+          let finish;
+          const work=new Promise(resolve=>{finish=resolve;});
+          active.set(id,sid);known.set(sid,{id,finish});
+          await work;
+          active.delete(id);
+          return {data:{parts:[{type:"text",text:"answer-"+id}]}};
+        }
+      }
+    }});
+    const status=()=>JSON.parse(readFileSync(join(fixture,"status.json"),"utf8"));
+    for(let i=0;i<20 && active.size<4;i++){tick();await wait(20);}
+    assert.equal(active.size,4,"missing parallel_requests must default to 4 slots");
+    assert.equal(claimed,4);
+    assert.equal(status().parallel_requests,4);
+    writeFileSync(join(fixture,"runtime.json"),JSON.stringify({parallel_requests:6}));
+    for(let i=0;i<20 && active.size<6;i++){tick();await wait(20);}
+    await until(()=>active.size===6);
+    assert.equal(status().parallel_requests,6,"runtime.json update was not applied live");
+    known.get(active.get("1")).finish();
+    await until(()=>completed.has("1"));
+    await until(()=>active.has("7"));
+    assert.equal(active.size,6,"next job must start immediately after a slot frees");
+    writeFileSync(join(fixture,"runtime.json"),JSON.stringify({parallel_requests:99}));
+    tick();await wait(30);
+    assert.equal(status().parallel_requests,16,"parallel_requests must clamp to 16");
+    console.log("PASS configurable slots default 4, live runtime update 6, immediate refill and upper clamp 16");
+  } finally {
+    Object.assign(globalThis,restore);
+    rmSync(fixture,{recursive:true,force:true});
+  }
+}
 await runTest(1);
 await runTest(2);
-console.log("PASS two independent active requests, third waits, cancellation and late-event isolation, serial fallback");
+await runParallelSettingsTest();
 

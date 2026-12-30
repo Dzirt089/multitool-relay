@@ -103,7 +103,7 @@ def test():
     return urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}'+path,None if body is None else json.dumps(body).encode(),{'x-api-key':'synthetic-only','Content-Type':'application/json','anthropic-version':'2023-06-01'}),timeout=10)
    with areq('/health') as r:
     health=json.load(r)
-   assert health['status']=='ok' and health['worker']['stage']=='listening' and len(health['models'])==4 and health['queue']['capacity']==16
+   assert health['status']=='ok' and health['worker']['stage']=='listening' and len(health['models'])==5 and {'deepseek-v4.1-flash','multitool-fast','deepseek-v4-flash','gigachat-4','gigachat-4-moa'}==set(health['models']) and health['queue']['capacity']==16 and health['queue']['slots']==4
    print('PASS /health reports bridge status, models, worker stage, and queue')
    # Anthropic /v1/messages non-streaming text
    def a_text_runner():
@@ -271,6 +271,59 @@ def test():
    assert dsh_diag['native_diagnostics']['state']['sessionId']=='ses_dsh_test'
    assert any((e.get('native') or {}).get('path')=='delta' for e in dsh_diag['history']),dsh_diag['history'][-1:]
    print('PASS DSH-native streaming carries reasoning_content progress and diagnostics')
+   # DSH-native: usage is sent at the end even without stream_options.include_usage.
+   def dsh_usage_runner():
+    with req('/claim',{}) as r: job=json.load(r)
+    assert job.get('dshNative') is True
+    with req('/finish',{'id':job['id'],'result':'USAGE-OK','usage':{'prompt_tokens':12,'completion_tokens':3,'total_tokens':15}}) as r: assert r.status==200
+   tu=threading.Thread(target=dsh_usage_runner,daemon=True);tu.start()
+   usage_body={'model':'deepseek-v4.1-flash','stream':True,'messages':[{'role':'user','content':'Usage please'}]}
+   seen_usage=None; seen_text=[]
+   with urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/v1/chat/completions',json.dumps(usage_body).encode(),{'Authorization':'Bearer synthetic-only','Content-Type':'application/json','X-DSH-Native':'1','X-DSH-Session-ID':'ses_usage'}),timeout=10) as r:
+    for line in r:
+     if not line.startswith(b'data: '):continue
+     raw=line[6:].strip()
+     if raw==b'[DONE]':break
+     event=json.loads(raw)
+     if event.get('choices'):
+      delta=event['choices'][0]['delta']
+      if delta.get('content'):seen_text.append(delta['content'])
+     elif event.get('usage'):
+      seen_usage=event['usage']
+   tu.join(5)
+   assert seen_usage and seen_usage['total_tokens']==15,seen_usage
+   assert ''.join(seen_text)=='USAGE-OK',seen_text
+   print('PASS DSH-native stream sends usage at the end without include_usage')
+   # DSH-native: tool calls stream as id/name chunk plus argument fragments, reassembled by index.
+   tool_fixture={'type':'function','function':{'name':'fixture','parameters':{'type':'object','properties':{'value':{'type':'string'}},'required':['value']}}}
+   long_value='long-'+'q'*1500
+   def dsh_tool_stream_runner():
+    with req('/claim',{}) as r: job=json.load(r)
+    with req('/finish',{'id':job['id'],'result':{'call':{'name':'fixture','arguments':{'value':long_value}}},'usage':{'prompt_tokens':10,'completion_tokens':2,'total_tokens':12}}) as r: assert r.status==200
+   tt=threading.Thread(target=dsh_tool_stream_runner,daemon=True);tt.start()
+   tool_body={'model':'deepseek-v4.1-flash','stream':True,'messages':[{'role':'user','content':'Call fixture'}],'tools':[tool_fixture]}
+   parts={}; names={}; ids={}; call_chunks=0; finish=None
+   with urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/v1/chat/completions',json.dumps(tool_body).encode(),{'Authorization':'Bearer synthetic-only','Content-Type':'application/json','X-DSH-Native':'1','X-DSH-Session-ID':'ses_toolstream'}),timeout=10) as r:
+    for line in r:
+     if not line.startswith(b'data: '):continue
+     raw=line[6:].strip()
+     if raw==b'[DONE]':break
+     event=json.loads(raw)
+     if not event.get('choices'):continue
+     choice=event['choices'][0]
+     if choice.get('finish_reason'):finish=choice['finish_reason']
+     for call in choice['delta'].get('tool_calls',[]):
+      idx=call['index'];call_chunks+=1
+      if call.get('id'):
+       ids[idx]=call['id'];names[idx]=call['function']['name']
+      if (call.get('function') or {}).get('arguments'):
+       parts[idx]=parts.get(idx,'')+call['function']['arguments']
+   tt.join(5)
+   assert finish=='tool_calls',finish
+   assert call_chunks>=3,'tool arguments must be streamed in several chunks'
+   assert ids.get(0) and names.get(0)=='fixture',(ids,names)
+   assert json.loads(parts[0])=={'value':long_value}
+   print('PASS DSH-native tool_calls stream in argument-sized chunks')
    # Live status page (GET /), /status-data, and /progress heartbeat
    with urllib.request.urlopen(f'http://127.0.0.1:{port}/',timeout=10) as r:
     html=r.read().decode('utf-8')
@@ -312,9 +365,19 @@ def test():
    assert json.loads((root/'runtime.json').read_text(encoding='utf-8'))['idle_timeout']==180
    with req('/config',{'request_deadline':0}) as r:
     assert json.load(r)['request_deadline']==0
+   for bad in (0,17,'4',True):
+    try:
+     req('/config',{'parallel_requests':bad});raise AssertionError('invalid parallel_requests accepted')
+    except urllib.error.HTTPError as err:
+     assert err.code==400
+   with req('/config',{'parallel_requests':6}) as r:
+    assert json.load(r)['parallel_requests']==6
+   assert json.loads((root/'runtime.json').read_text(encoding='utf-8'))['parallel_requests']==6
+   with req('/health') as r:
+    assert json.load(r)['queue']['slots']==6
    with req('/monitor-data') as r:
-    mon_cfg=json.load(r)['config']
-    assert mon_cfg['idle_timeout']==180 and mon_cfg['request_deadline']==0
+    mon=json.load(r);mon_cfg=mon['config']
+    assert mon_cfg['idle_timeout']==180 and mon_cfg['request_deadline']==0 and mon_cfg['parallel_requests']==6 and mon['queue']['slots']==6
    # /cancel aborts an active running job cleanly with 409 bridge_cancelled and /status -> inactive
    cancel_ready=threading.Event(); cancel_job_id={}
    def cancel_runner():
@@ -367,7 +430,8 @@ def test():
     with req('/monitor-data') as r: current=json.load(r)
     assert current['active']['chars']==6 and current['live']['text']=='abcdef'
     result='abcdef'+'x'*8500+' final words'
-    with req('/finish',{'id':jid,'result':result}) as r: assert r.status==200
+    with req('/finish',{'id':jid,'result':result}) as r:
+     assert r.status==200 and json.load(r)['queued']==0
     code,body=first.result(timeout=3)
     assert code==200 and b'final words' in body
     with req('/monitor-data') as r: current=json.load(r)

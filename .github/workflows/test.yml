@@ -22,7 +22,7 @@ jobs:
       - name: Node protocol tests
         shell: pwsh
         run: |
-          foreach ($test in 'test_engine.mjs','test_reliability.mjs','test_moa_recovery.mjs','test_deepseek_recovery.mjs','test_acp.mjs','test_moa_catalog.mjs','test_worker_audit.mjs','test_worker_concurrency.mjs','test_write_guard.mjs') {
+          foreach ($test in 'test_engine.mjs','test_reliability.mjs','test_moa_recovery.mjs','test_deepseek_recovery.mjs','test_dsh_native.mjs','test_acp.mjs','test_moa_catalog.mjs','test_worker_audit.mjs','test_worker_concurrency.mjs','test_write_guard.mjs') {
             node $test
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

@@ -221,7 +221,7 @@ def doctor(with_t3=False, live=False, dsh=False):
     except urllib.error.HTTPError as e: raise SystemExit(f"Local bridge did not accept the check (HTTP {e.code}).")
     except (OSError,ValueError): raise SystemExit("Bridge is not responding. Check whether MultiTool is open and restart it if the plugin was just installed.")
     ids=set(m.get("id") for m in found.get("data",[]) if isinstance(m,dict))
-    wanted={"deepseek-v4.1-flash","deepseek-v4-flash","gigachat-4","gigachat-4-moa"}
+    wanted={"deepseek-v4.1-flash","multitool-fast","deepseek-v4-flash","gigachat-4","gigachat-4-moa"}
     if not wanted.issubset(ids) or not wanted.issubset(provider.get("models",{})):
         raise SystemExit("The bridge and OpenCode model lists do not match.")
     stage=None
@@ -232,7 +232,7 @@ def doctor(with_t3=False, live=False, dsh=False):
     except (urllib.error.HTTPError,OSError,ValueError):
         pass
     suffix=f" (worker: {stage})" if isinstance(stage,str) and stage else ""
-    print(f"OpenCode and bridge catalogs agree: four models configured{suffix}. This does not test individual replies.")
+    print(f"OpenCode and bridge catalogs agree: {len(wanted)} models configured{suffix}. This does not test individual replies.")
     if not live:return
     try:
         reply=call("/v1/chat/completions",{"model":"deepseek-v4.1-flash","tool_choice":"none","messages":[{"role":"user","content":"Reply with only the number 899."}]})
@@ -429,7 +429,7 @@ def main():
     endpoint="http://127.0.0.1:37923/v1"
     owned=owns_relay_provider(o) if not is_dsh else False
     remove=args.uninstall
-    levels={"deepseek-v4.1-flash":("low","medium","high","max"),"deepseek-v4-flash":("low","medium","high","max"),"gigachat-4":("high","low")}
+    levels={"deepseek-v4.1-flash":("low","medium","high","max"),"multitool-fast":("low","medium","high","max"),"deepseek-v4-flash":("low","medium","high","max"),"gigachat-4":("high","low")}
     if not is_dsh and current is not None and not owned:
         raise SystemExit("Provider name collision; existing provider was not changed.")
     if args.purge: check_purge_root()
@@ -523,6 +523,7 @@ def main():
         runtime,runtime_before=load(targets["runtime"])
         expected["runtime"]=runtime_before
         runtime["python"]=sys.executable
+        runtime.setdefault("parallel_requests",4)
         # Store only the CLI that passed the installer's OpenCode version check.
         cli_path=(registration["config"]["binaryPath"] if with_t3 else args.opencode_binary)
         if cli_path:
@@ -536,9 +537,9 @@ def main():
             providers[provider_id]={
               "name":"MultiTool Relay","package":"@opencode/ai/providers/openai-compatible",
               "settings":{"baseURL":endpoint,"apiKey":keyref,"headers":{"X-Relay-Harness":"OpenCode"}},
-              "models":{m:{"name":n,"capabilities":{"tools":True,"input":["text","image","pdf"],"output":["text"],**({"reasoning":{"supported":True,"effort":list(levels[m])}} if m in levels else {})},"limit":{"context":V41_STOCK_CONTEXT if m==V41_MODEL else 65536,"output":8192}, "variants":[{"id":x,"headers":{"X-MultiTool-Variant":x}} for x in levels.get(m,())]} for m,n in [
+              "models":{m:{"name":n,"capabilities":{"tools":True,"input":["text","image","pdf"],"output":["text"],**({"reasoning":{"supported":True,"effort":list(levels[m])}} if m in levels else {})},"limit":({"context":V41_STOCK_CONTEXT,"output":8192} if m==V41_MODEL else {"context":512000,"input":480000,"output":32000} if m=="multitool-fast" else {"context":65536,"output":8192}), "variants":[{"id":x,"headers":{"X-MultiTool-Variant":x}} for x in levels.get(m,())]} for m,n in [
                   ("deepseek-v4.1-flash","MultiTool DeepSeek V4.1 Flash"),
-                  ("deepseek-v4-flash","MultiTool DeepSeek V4 Flash"), ("gigachat-4","MultiTool GigaChat 4"), ("gigachat-4-moa","MultiTool GigaChat 4 MoA")]}
+                  ("multitool-fast","MultiTool Fast"), ("deepseek-v4-flash","MultiTool DeepSeek V4 Flash"), ("gigachat-4","MultiTool GigaChat 4"), ("gigachat-4-moa","MultiTool GigaChat 4 MoA")]}
             }
             for model,new_model in providers[provider_id]["models"].items():
                 limit=saved_limits.get(model)

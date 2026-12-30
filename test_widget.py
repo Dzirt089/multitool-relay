@@ -128,86 +128,18 @@ PROBE = r"""
                             case 1:
                                 if(!_demoMode || !IsHome || page!=1)throw new Exception("opening must land on session home");
                                 var initialQuotaTab=(StackPanel)quotasTab.Content;
-                                if(initialQuotaTab.Children.Count!=2 ||
-                                   ((Image)((Grid)initialQuotaTab.Children[0]).Children[1]).Source!=logos["codex"] ||
-                                   ((Image)((Grid)initialQuotaTab.Children[1]).Children[1]).Source!=logos["antigravity"] ||
-                                   AutomationProperties.GetName(quotasTab).Contains("0%") || harnessQuotaPending ||
+                                if(initialQuotaTab.Children.Count!=3 ||
+                                   ((Image)((Grid)initialQuotaTab.Children[0]).Children[1]).Source!=logos["deepseek"] ||
+                                   ((Image)((Grid)initialQuotaTab.Children[1]).Children[1]).Source!=logos["deepseek"] ||
+                                   ((Image)((Grid)initialQuotaTab.Children[2]).Children[1]).Source!=logos["multitool"] ||
+                                   !AutomationProperties.GetName(quotasTab).Contains("Multitool Fast") ||
                                    !AutomationProperties.GetHelpText(quotasTab).Contains(T("Квоты","Quotas")))
-                                    throw new Exception("unknown provider quota needs genuine marks and a loading hint");
+                                    throw new Exception("MultiTool model quotas missing from header");
                                 foreach(var pair in new[]{Tuple.Create(newsTab,"inbox"),Tuple.Create(allTab,"history")}){
                                     var mark=(Canvas)((DockPanel)pair.Item1.Content).Children[0];
                                     if(((System.Windows.Shapes.Path)mark.Children[0]).Data!=icons[pair.Item2][0] ||
                                         pair.Item1.MinWidth!=43)throw new Exception("icon navigation lost its native hit target");
                                 }
-                                var sampleClock=NowMs;
-                                Func<string,string,object[],Dictionary<string,object>> providerQuota=delegate(string source,string state,object[] rows){
-                                    return new Dictionary<string,object>{{"client",source},{"status",state},{"windows",rows}};
-                                };
-                                Func<string,object,double,long,Dictionary<string,object>> quotaWindow=delegate(string label,object period,double amount,long reset){
-                                    return new Dictionary<string,object>{{"label",label},{"minutes",period},{"remaining",amount},{"resets",reset}};
-                                };
-                                var codexEmpty=quotaWindow("",300,0,sampleClock/1000+100);
-                                var gg=quotaWindow("Gemini",300,84,sampleClock/1000+200);
-                                var unrelated=quotaWindow("Claude/GPT",300,8,sampleClock/1000+300);
-                                var off=new object[0];
-                                Action<Dictionary<string,object>[]> accept=delegate(Dictionary<string,object>[] providers){
-                                    AcceptHeaderQuotas(new Dictionary<string,object>{{"providers",providers}},sampleClock);
-                                };
-                                var oldQuotaControl=quotasTab;
-                                accept(new[]{providerQuota("Codex","available",new[]{codexEmpty,quotaWindow("",10080,99,sampleClock/1000+300)}),
-                                    providerQuota("Antigravity","available",new[]{gg,unrelated})});
-                                PaintQuotaTab();
-                                var headerRing=(Grid)((StackPanel)quotasTab.Content).Children[0];
-                                if(oldQuotaControl!=quotasTab || ((Ellipse)headerRing.Children[0]).Stroke!=Rose ||
-                                   HeaderQuotaPercent("Codex",sampleClock)!=0 ||
-                                   HeaderQuotaPercent("Antigravity",sampleClock)!=84 || harnessQuotaPending)
-                                    throw new Exception("zero, 5h Gemini, or clean polling contract lost");
-                                accept(new[]{providerQuota("Codex","unavailable",off),providerQuota("Antigravity","restricted",new[]{gg})});
-                                if(HeaderQuotaPercent("Codex",sampleClock)!=0 || HeaderQuotaPercent("Antigravity",sampleClock).HasValue ||
-                                   HeaderQuotaPercent("Codex",sampleClock+100000).HasValue)
-                                    throw new Exception("provider failure, revoked quota or reset crossed cache boundary");
-                                accept(new[]{providerQuota("Antigravity","available",new[]{unrelated})});
-                                if(HeaderQuotaPercent("Antigravity",sampleClock).HasValue)
-                                    throw new Exception("5h Gemini substituted another model");
-                                accept(new[]{providerQuota("Codex","available",new[]{codexEmpty,codexEmpty}),
-                                    providerQuota("Antigravity","available",new[]{quotaWindow("Gemini","300",98,0)})});
-                                if(HeaderQuotaPercent("Codex",sampleClock).HasValue || HeaderQuotaPercent("Antigravity",sampleClock).HasValue)
-                                    throw new Exception("ambiguous/damaged metering did not become unknown");
-                                accept(new[]{providerQuota("Antigravity","available",new[]{quotaWindow("Gemini",300,2,0)})});
-                                if(HeaderQuotaPercent("Antigravity",sampleClock+120001).HasValue)
-                                    throw new Exception("quota without a reset did not expire");
-                                headerQuotas.Clear();PaintQuotaTab();
-                                Action<string,string,object,object> observeCapability=delegate(string codexCli,string agyCli,object codexApp,object agyApp){
-                                    AcceptQuotaCapabilities(new Dictionary<string,object>{{"capabilities",new object[]{
-                                        new Dictionary<string,object>{{"client","Codex"},{"cli",codexCli},{"desktop",codexApp}},
-                                        new Dictionary<string,object>{{"client","Antigravity"},{"cli",agyCli},{"desktop",agyApp}}
-                                    }}});
-                                    PaintQuotaTab();
-                                };
-                                var sameQuotaButton=quotasTab;
-                                observeCapability("present","missing",true,true);
-                                var oneBrand=(StackPanel)quotasTab.Content;
-                                if(quotasTab!=sameQuotaButton || oneBrand.Children.Count!=1 ||
-                                   ((Image)((Grid)oneBrand.Children[0]).Children[1]).Source!=logos["codex"] ||
-                                   QuotaCliHint("Codex")!=null || QuotaCliHint("Antigravity")==null ||
-                                   widgetPart(QuotaCliHint("Antigravity"),"relay-quota-cli-guide-antigravity")==null)
-                                    throw new Exception("CLI present / absent did not affect the exact provider and optional hint");
-                                observeCapability("missing","missing",false,null);
-                                var genericQuota=(StackPanel)quotasTab.Content;
-                                if(quotasTab!=sameQuotaButton || quotasTab.MinWidth!=63 || genericQuota.Children.Count!=1 ||
-                                   !(genericQuota.Children[0] is Canvas) || QuotaCliHint("Antigravity")!=null || QuotaCliHint("Codex")!=null ||
-                                   AutomationProperties.GetName(quotasTab)!=T("Квоты","Quotas"))
-                                    throw new Exception("both missing must leave one generic navigation target, with no absent-desktop offers");
-                                observeCapability("missing","present","true",true);
-                                if(QuotaCliHint("Codex")!=null || QuotaCliHint("Antigravity")!=null)
-                                    throw new Exception("non-Boolean Desktop result or present CLI caused an install offer");
-                                observeCapability("missing","unknown",true,null);
-                                if(QuotaCliHint("Codex")==null || QuotaCliHint("Antigravity")!=null)
-                                    throw new Exception("verified Desktop without CLI lost its optional guide");
-                                AcceptQuotaCapabilities(null);PaintQuotaTab();
-                                if(((StackPanel)quotasTab.Content).Children.Count!=2 || QuotaCliHint("Codex")!=null ||
-                                    QuotaCliHint("Antigravity")!=null)
-                                    throw new Exception("unknown capability became absence or reused a stale installation hint");
                                 hoverProbe(CreateButtonTemplate(),true,false);
                                 hoverProbe(CreateButtonTemplate(8,false),false,false);
                                 hoverProbe(CreateButtonTemplate(16,false),false,false);
@@ -221,16 +153,21 @@ PROBE = r"""
                                 var fixture=GetList(board,"sessions")[0];
                                 nativeBoard=new Dictionary<string,object>{{"sessions",new object[]{
                                     new Dictionary<string,object>(fixture),
-                                    new Dictionary<string,object>{{"client","Codex"},{"id","native-test"},{"state","done"},{"updated",NowMs}},
-                                    new Dictionary<string,object>{{"client","Antigravity"},{"id","native-live"},{"state","running"},{"updated",NowMs}}
+                                    new Dictionary<string,object>{{"client","T3"},{"id","native-test"},{"state","done"},{"updated",NowMs}},
+                                    new Dictionary<string,object>{{"client","T3"},{"id","native-live"},{"state","running"},{"updated",NowMs}},
+                                    new Dictionary<string,object>{{"client","Codex"},{"id","hidden-codex"},{"state","done"},{"updated",NowMs}},
+                                    new Dictionary<string,object>{{"client","Antigravity"},{"id","hidden-agy"},{"state","done"},{"updated",NowMs}}
                                 }}};
                                 if(UnifiedSessions().FindAll(v=>Identity(v)==Identity(fixture)).Count!=1 ||
                                     IsNativeRow(UnifiedSessions().Find(v=>Identity(v)==Identity(fixture))))
                                     throw new Exception("native list replaced or duplicated Relay record");
+                                if(UnifiedSessions().Exists(v=>GetStr(v,"id","")=="hidden-codex" || GetStr(v,"id","")=="hidden-agy"))
+                                    throw new Exception("Codex or Antigravity leaked into unified sessions");
                                 click(allTab);
                                 if(page!=0 || !archiveItems.Exists(v=>GetStr(v,"id","")=="native-test") ||
-                                    archiveItems.Exists(v=>GetStr(v,"id","")=="native-live"))
-                                    throw new Exception("unified history omitted Codex or included active session");
+                                    archiveItems.Exists(v=>GetStr(v,"id","")=="native-live") ||
+                                    archiveItems.Exists(v=>GetStr(v,"id","")=="hidden-codex"))
+                                    throw new Exception("unified history omitted native or included active/hidden session");
                                 OpenNativeSession(archiveItems.Find(v=>GetStr(v,"id","")=="native-test"));
                                 if(widgetPart(body,"relay-native-session")==null || AtDetail)
                                     throw new Exception("native detail lost read-only isolation");
@@ -239,11 +176,13 @@ PROBE = r"""
                                 click(quotasTab);
                                 if(!AtHarnessQuotas || !homeQuota || harnessQuotaPending || nextHarnessQuota!=0)
                                     throw new Exception("quota navigation or demo isolation failed");
-                                foreach(string appName in new[]{"codex","antigravity","opencode","t3"}){
+                                foreach(string hiddenApp in new[]{"codex","antigravity"}){
+                                    if(widgetPart(body,"relay-harness-quota-"+hiddenApp)!=null)
+                                        throw new Exception("removed quota card remained: "+hiddenApp);
+                                }
+                                foreach(string appName in new[]{"opencode","t3"}){
                                     var logoTest=Logo(appName,17) as Image;
-                                    if(logoTest==null || logoTest.Source!=logos[appName] ||
-                                        (widgetPart(body,"relay-harness-quota-"+appName)!=null)!=
-                                            (appName=="codex" || appName=="antigravity"))
+                                    if(logoTest==null || logoTest.Source!=logos[appName])
                                         throw new Exception("missing quota brand: "+appName);
                                 }
                                 var goProvider=new Dictionary<string,object>{{"status","available"},
@@ -288,10 +227,13 @@ PROBE = r"""
                                 var limits=new Dictionary<string,object>{{"observed_ms",NowMs},{"items",new object[]{
                                     new Dictionary<string,object>{{"id","deepseek-v4.1-flash"},{"remaining_pct",76}},
                                     new Dictionary<string,object>{{"id","deepseek-v4-flash"},{"remaining_pct",100}},
+                                    new Dictionary<string,object>{{"id","multitool-fast"},{"remaining_pct",42}},
                                     new Dictionary<string,object>{{"id","gigachat-4-moa"},{"remaining_pct",0}}}}};
-                                windowQuotas=limits; DrawQuotas(null);
+                                windowQuotas=limits; DrawQuotas(null); PaintQuotaTab();
                                 if(primaryQuota!=Quota41 || !AutomationProperties.GetName(quotaBadge).Contains("76%") ||
-                                   quotaOptions.Length!=2 || quotaHint.Visibility!=Visibility.Collapsed)
+                                   quotaOptions.Length!=3 || quotaHint.Visibility!=Visibility.Collapsed ||
+                                   !AutomationProperties.GetName(quotasTab).Contains("Multitool Fast") ||
+                                   !AutomationProperties.GetName(quotasTab).Contains("42%"))
                                     throw new Exception("quota ring or detail rows");
                                 _win.UpdateLayout();
                                 var quotaLine=quotaBadge.Content as Grid;
@@ -367,12 +309,12 @@ PROBE = r"""
                                     var label=AutomationProperties.GetName(quotaBadge);
                                     if(primaryQuota!=modelId ||
                                        label!=QuotaModel(modelId)+" · "+expected+" · "+T("Лимиты MultiTool","MultiTool limits") ||
-                                       ((Image)display.Children[display.Children.Count-1]).Source!=logos["deepseek"] ||
+                                       ((Image)display.Children[display.Children.Count-1]).Source!=logos[modelId==QuotaFast?"multitool":"deepseek"] ||
                                        shell.RenderSize!=beforeQuota)
                                         throw new Exception("wrong model, stale percentage or changed widget geometry: "+label);
-                                    for(int k=0;k<2;k++){
+                                    for(int k=0;k<quotaOptions.Length;k++){
                                         var choice=quotaOptions[k];
-                                        bool chosen=modelId==(k==0?Quota41:Quota4);
+                                        bool chosen=modelId==QuotaOrder[k];
                                         var peer=UIElementAutomationPeer.CreatePeerForElement(choice);
                                         var selectedItem=peer.GetPattern(PatternInterface.SelectionItem) as ISelectionItemProvider;
                                         if(peer.GetAutomationControlType()!=AutomationControlType.RadioButton ||
@@ -403,7 +345,7 @@ PROBE = r"""
                                 click(quotaBadge);quotaKeyEvent(Key.Up);
                                 if(!popup.IsOpen || quotaCursor!=0 || primaryQuota!=Quota4)throw new Exception("arrow changed quota before confirmation");
                                 quotaKeyEvent(Key.Escape);click(quotaBadge);pinnedQuota(Quota4,"100%");
-                                quotaKeyEvent(Key.Down);quotaKeyEvent(Key.Enter);pinnedQuota(Quota41,"76%");
+                                quotaKeyEvent(Key.Down);quotaKeyEvent(Key.Down);quotaKeyEvent(Key.Enter);pinnedQuota(Quota41,"76%");
                                 if(popup.IsOpen)throw new Exception("keyboard choice left quota open");
                                 // Real preferences in the per-language temp folder only. Do
                                 // not call Run: no tray, polling, updater or desktop hooks.
@@ -431,22 +373,27 @@ PROBE = r"""
                                 if(queueTitle.Visibility!=Visibility.Collapsed || queueCount.ActualWidth<5 ||
                                    queueCount.TranslatePoint(new Point(),queueBadge).X-((StackPanel)queueBadge).Children[0].TranslatePoint(new Point(16,0),queueBadge).X<3)
                                     throw new Exception("queue text clips active status or touches its glyph");
-                                if(NativeQuotaId("GigaChat 4 MoA")!="")throw new Exception("unsupported quota model");
+                                if(NativeQuotaId("GigaChat 4 MoA")!="" || NativeQuotaId("Multitool Fast")!=QuotaFast)
+                                    throw new Exception("unsupported quota model");
                                 quotaRows.Measure(new Size(quotaRows.MinWidth,Double.PositiveInfinity));
                                 quotaRows.Arrange(new Rect(quotaRows.DesiredSize));
-                                for(int rowIndex=1;rowIndex<=2;rowIndex++){
+                                var expectedQuota=new[]{"V4.1","V4","Fast"};
+                                var expectedQuotaName=new[]{"DeepSeek V4.1 Flash","DeepSeek V4 Flash","Multitool Fast"};
+                                var expectedQuotaLogo=new[]{"deepseek","deepseek","multitool"};
+                                for(int rowIndex=1;rowIndex<=3;rowIndex++){
                                     var option=(StateButton)quotaRows.Children[rowIndex];
                                     var quotaRow=(DockPanel)option.Content;
                                     var quotaModel=(DockPanel)quotaRow.Children[1];
                                     var mark=quotaModel.Children[0] as Image;
                                     var nameGroup=(StackPanel)quotaModel.Children[1];
                                     var caption=(TextBlock)nameGroup.Children[0];
-                                    if((nameGroup.Children[1].Visibility==Visibility.Visible)!=(rowIndex==1) ||
-                                       !AutomationProperties.GetName(option).StartsWith(rowIndex==1?"DeepSeek V4.1 Flash":"DeepSeek V4 Flash"))
+                                    int q=rowIndex-1;
+                                    if((nameGroup.Children[1].Visibility==Visibility.Visible)!=(q==0) ||
+                                       !AutomationProperties.GetName(option).StartsWith(expectedQuotaName[q]))
                                         throw new Exception("missing selected check or full accessible model name");
-                                    if(mark==null || mark.Source!=logos["deepseek"] || mark.ActualWidth<15 || mark.ActualHeight<15)
-                                        throw new Exception("missing or clipped DeepSeek quota icon");
-                                    if(caption.Text!=(rowIndex==1?"V4.1":"V4") ||
+                                    if(mark==null || mark.Source!=logos[expectedQuotaLogo[q]] || mark.ActualWidth<15 || mark.ActualHeight<15)
+                                        throw new Exception("missing or clipped quota icon");
+                                    if(caption.Text!=expectedQuota[q] ||
                                        caption.TranslatePoint(new Point(caption.ActualWidth,0),quotaRow).X >
                                        quotaRow.Children[0].TranslatePoint(new Point(0,0),quotaRow).X-4)
                                         throw new Exception("incorrect quota label, order or spacing");
@@ -477,10 +424,10 @@ PROBE = r"""
                                     }
                                 } finally {Thread.CurrentThread.CurrentCulture=oldQuotaCulture;}
                                 meters[0]["remaining_pct"]=73;limits["observed_ms"]=NowMs;DrawQuotas(null);
-                                if(!AutomationProperties.GetName(quotaBadge).Contains("73%") || quotaOptions.Length!=2 || quotaHint.Visibility!=Visibility.Collapsed)
+                                if(!AutomationProperties.GetName(quotaBadge).Contains("73%") || quotaOptions.Length!=3 || quotaHint.Visibility!=Visibility.Collapsed)
                                     throw new Exception("live quota did not update or a timestamp row is visible");
                                 limits["observed_ms"]=NowMs-5000;DrawQuotas(null);
-                                if(AutomationProperties.GetName(quotaBadge).Contains("73%") || quotaOptions.Length!=2 || quotaHint.Visibility!=Visibility.Visible)
+                                if(AutomationProperties.GetName(quotaBadge).Contains("73%") || quotaOptions.Length!=3 || quotaHint.Visibility!=Visibility.Visible)
                                     throw new Exception("old quota shown as live");
                                 windowQuotas=null;DrawQuotas(null);
                                 click(quotaBadge);click(quotaOptions[1]);pinnedQuota(Quota4,"—");
@@ -497,13 +444,20 @@ PROBE = r"""
                                    Math.Abs(arc.Point.X-11.5)>.001 || Math.Abs(arc.Point.Y-20.5)>.001 ||
                                    !Object.ReferenceEquals(((Ellipse)fullRing.Children[0]).Stroke,Mint))
                                     throw new Exception("quota ring is not proportional");
-                                if(queueCount.Text!="2" || !AutomationProperties.GetName(queueCount).EndsWith("2") || queueBadge.ToolTip!=null ||
+                                if(queueCount.Text!="1/4 · 2" || !AutomationProperties.GetName(queueCount).EndsWith("2") || queueBadge.ToolTip!=null ||
                                    AutomationProperties.GetHelpText(queueBadge)!=AutomationProperties.GetName(queueCount))
-                                    throw new Exception("queue count missing");
+                                    throw new Exception("queue load missing");
+                                var loadSnap=BuildDemoSnapshot();
+                                GetDict(loadSnap,"queue")["running"]=2;
+                                GetDict(loadSnap,"queue")["slots"]=6;
+                                GetDict(loadSnap,"queue")["queued"]=3;
+                                Receive(loadSnap);
+                                if(queueCount.Text!="2/6 · 3" || !AutomationProperties.GetName(queueCount).EndsWith("3"))
+                                    throw new Exception("running, slots or queued not shown");
                                 Receive(null);
                                 if(queueCount.Text!="—")throw new Exception("offline queue incorrectly shown as zero");
                                 Receive(BuildDemoSnapshot());
-                                if(queueCount.Text!="0")throw new Exception("empty queue count");
+                                if(queueCount.Text!="1/4 · 0")throw new Exception("empty queue count");
                                 if(!IsHome || items.Count<3 || cards.Children.Count<2)
                                     throw new Exception("demo list: "+_demoMode+" "+IsHome+" "+items.Count+" "+(cards==null?-1:cards.Children.Count));
                                 foreach(var brand in new string[]{"T3","OpenCode","MultiTool","deepseek-v4.1-flash","gigachat-4-moa"})

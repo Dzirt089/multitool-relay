@@ -71,6 +71,8 @@ def test_patch_upsert_preserves_existing_provider():
     assert '# user patch layer' in once
     assert once.count('multitool-relay:') == 1
     assert '- id: deepseek-v4.1-flash' in once
+    assert '- id: multitool-fast' in once and 'name: MultiTool Fast' in once
+    assert 'maxTokens: 8192' in once and 'maxTokens: 32000' in once
     assert '- id: deepseek-v4-flash' not in once
     assert 'gigachat-4' not in once
     assert 'baseURL: http://127.0.0.1:37923/v1' in once
@@ -147,6 +149,8 @@ def test_default_model_is_repaired_for_broken_relay_model():
     assert 'model: deepseek-v4.1-flash' in fixed
     assert 'gigachat-4-moa' not in fixed
     assert setup_dsh.provider_present(fixed)
+    fast_text = text.replace('gigachat-4-moa', 'multitool-fast')
+    assert setup_dsh.upsert_default_model(setup_dsh.upsert_provider(fast_text)) == setup_dsh.upsert_provider(fast_text)
     # A different provider's default must not be touched.
     other = text.replace('provider: multitool-relay', 'provider: provod')
     assert setup_dsh.upsert_default_model(other) == other

@@ -28,7 +28,7 @@ using Proc=System.Diagnostics.Process;
 [assembly:AssemblyDescription("Personal installation and maintenance for MultiTool Relay")]
 [assembly:AssemblyVersion("1.0.0.0")]
 [assembly:AssemblyFileVersion("0.1.0.28")]
-[assembly:AssemblyInformationalVersion("0.1.0-beta.32")]
+[assembly:AssemblyInformationalVersion("0.1.0-beta.33")]
 
 internal sealed partial class Setup {
     static readonly Assembly App=Assembly.GetExecutingAssembly();

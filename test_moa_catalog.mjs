@@ -1,6 +1,6 @@
 // Offline provider-discovery regression: no native app, credentials or real network.
 import assert from "node:assert/strict";
-import {copyFileSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {copyFileSync,mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,dirname,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -60,7 +60,7 @@ try {
   assert.equal(typeof tick,"function");
   for(const [label,ids,wanted,connected=true] of cases){
     const all=[
-      {id:"deepseek",models:{"deepseek-v4.1-flash":{},"deepseek-v4-flash":{}}},
+      {id:"deepseek",models:{"deepseek-v4.1-flash":{},"multitool-fast":{name:"Multitool Fast",variants:{low:{},medium:{},high:{},max:{}}},"deepseek-v4-flash":{}}},
       {id:"gigachat",models:Object.fromEntries(ids.map(id=>[id,{name:id}]))},
       {id:"other",models:{[moa]:{}}},
     ];
@@ -82,6 +82,11 @@ try {
     assert.deepEqual(used,expected,label); assert.equal(created,expected.length,label);
     console.log("PASS",label,"(worker + legacy)");
   }
+  const catalog=JSON.parse(readFileSync(join(folder,"variant-catalog.json"),"utf8"));
+  const fast=catalog.find(m=>m.providerID==="deepseek"&&m.modelID==="multitool-fast");
+  assert.ok(fast,"Multitool Fast missing from the native provider catalog");
+  assert.equal(fast.name,"Multitool Fast");
+  assert.deepEqual(fast.variants.slice().sort(),["high","low","max","medium"]);
 } finally {
   globalThis.fetch=originalFetch; globalThis.setInterval=originalInterval;
   assert.equal(dirname(resolve(folder)),resolve(tmpdir()));

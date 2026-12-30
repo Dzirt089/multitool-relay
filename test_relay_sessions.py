@@ -314,6 +314,27 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(data["messages"][1]["usage"],
                                  dict(prompt_tokens=10,completion_tokens=5,total_tokens=15))
                 self.assertEqual(data["context"]["used"],15)
+                parent_tokens = rows[0]["tokens"]
+                self.assertEqual((parent_tokens["input"],parent_tokens["output"],parent_tokens["cache_read"],
+                                  parent_tokens["total"],parent_tokens["calls"]),(10,5,0,15,1))
+                self.assertEqual((parent_tokens["subagent_count"],parent_tokens["active_subagents"]),(1,0))
+                child_records=[
+                    dict(type="session", version=4, id="child-uuid", createdAt=1, cwd="D:/work", parentSession=sid, delegationDepth=1),
+                    dict(type="model/selection", seq=1, time=100, data=dict(provider="multitool-relay", model="multitool-fast")),
+                    dict(type="turn/start", seq=2, time=200, data=dict(turn=1)),
+                    dict(type="assistant/message", seq=3, time=210,
+                         data=dict(message=dict(role="assistant", content=[dict(type="text", text="child")]),
+                                   usage=dict(inputTokens=20, outputTokens=7, cacheReadTokens=30, totalTokens=57))),
+                ]
+                dsh_session(home, "child-uuid", child_records)
+                item=r.dsh_list()[0][0]
+                totals=item["tokens"]
+                self.assertEqual((totals["input"],totals["output"],totals["cache_read"],totals["total"],totals["calls"]),
+                                 (30,12,30,72,2))
+                self.assertEqual(totals["subagent_count"],1)
+                by_model={(m["provider"],m["model"]):m for m in totals["by_model"]}
+                self.assertEqual(by_model[("multitool-relay","multitool-fast")]["total_tokens"],57)
+                self.assertEqual(item["subagents"][0]["model"],"multitool-fast")
                 done=base+[dict(type="turn/end", seq=5, time=300,
                                 data=dict(turn=1, reason=dict(kind="completed")))]
                 dsh_session(home, sid, done)

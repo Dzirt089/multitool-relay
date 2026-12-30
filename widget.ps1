@@ -227,7 +227,8 @@ namespace MultiToolRelayWidget
                     var d = _json.DeserializeObject(File.ReadAllText(pf, Encoding.UTF8)) as Dictionary<string, object>;
                     if (d != null)
                     {
-                        primaryQuota=GetStr(d,"quotaModel","")==Quota4?Quota4:Quota41;
+                        var savedQuota=GetStr(d,"quotaModel","");
+                        primaryQuota=Array.IndexOf(QuotaOrder,savedQuota)>=0?savedQuota:Quota41;
                         if(d.ContainsKey("autoUpdate"))autoUpdate=true.Equals(d["autoUpdate"]);
                         if(d.ContainsKey("notifyUpdates"))notifyUpdates=true.Equals(d["notifyUpdates"]);
                         lastNotified=GetStr(d,"lastUpdateNotification","");
@@ -538,6 +539,7 @@ namespace MultiToolRelayWidget
             var name=(raw??"").ToLowerInvariant();
             if(name.StartsWith("deepseek"))name="deepseek";
             if(name.StartsWith("gigachat"))name="gigachat";
+            if(name.StartsWith("multitool"))name="multitool";
             BitmapSource src;
             if(!logos.TryGetValue(name,out src))return Glyph("terminal",Dim,size);
             var img=new Image{Source=src,Width=size,Height=size,Stretch=Stretch.Uniform,
@@ -1641,7 +1643,7 @@ namespace MultiToolRelayWidget
             quotaBadge=QuotaBadge();
             queueCount=Label("",12,Dim,true);queueCount.MinWidth=10;
             var queueIcon=Glyph("queue",Dim,16);
-            queueTitle=Label(T("Очередь","Queue"),11,Dim);
+            queueTitle=Label(T("Слоты","Slots"),11,Dim);
             queueTitle.Margin=new Thickness(4,0,0,0);
             queueCount.Margin=new Thickness(4,0,0,0);
             queueTitle.Visibility=Visible(!narrowDisplay);
@@ -1721,7 +1723,8 @@ namespace MultiToolRelayWidget
         private Dictionary<string,object> windowQuotas;
         private bool quotaReading;
         private long nextQuotaRead;
-        private const string Quota41="deepseek-v4.1-flash",Quota4="deepseek-v4-flash";
+        private const string Quota41="deepseek-v4.1-flash",QuotaFast="multitool-fast",Quota4="deepseek-v4-flash";
+        private static readonly string[] QuotaOrder={Quota41,Quota4,QuotaFast};
         private string primaryQuota=Quota41;
         private StateButton[] quotaOptions;
         private TextBlock quotaHint;
@@ -1751,8 +1754,8 @@ namespace MultiToolRelayWidget
             object raw;
             return row!=null && row.TryGetValue("remaining_pct",out raw)?QuotaValue(raw):null;
         }
-        private static string QuotaLabel(string id){return id==Quota4?"V4":"V4.1";}
-        private static string QuotaModel(string id){return "DeepSeek "+QuotaLabel(id)+" Flash";}
+        private static string QuotaLabel(string id){return id==Quota4?"V4":id==QuotaFast?"Fast":"V4.1";}
+        private static string QuotaModel(string id){return id==QuotaFast?"Multitool Fast":"DeepSeek "+QuotaLabel(id)+" Flash";}
         private Brush QuotaColor(double? pct)
         {
             return !pct.HasValue?Dim:pct.Value<=10?Rose:pct.Value<=25?Amber:Mint;
@@ -1808,7 +1811,7 @@ namespace MultiToolRelayWidget
             Dictionary<string,object> current,long now)
         {
             var valid=new List<Dictionary<string,object>>();
-            foreach(var id in new[]{Quota41,Quota4}){
+            foreach(var id in QuotaOrder){
                 var before=WindowQuotaSample(previous,id,now);
                 var after=WindowQuotaSample(current,id,now);
                 var sample=after!=null && Stamp(after,"observed_ms")>=Stamp(before,"observed_ms")?after:before;
@@ -1861,9 +1864,9 @@ namespace MultiToolRelayWidget
             title.Margin=new Thickness(5,0,5,5);
             quotaRows=Stack(false,title);
             quotaRows.MinWidth=215;quotaRows.MaxWidth=245;
-            quotaOptions=new StateButton[2];
+            quotaOptions=new StateButton[QuotaOrder.Length];
             for(int i=0;i<quotaOptions.Length;i++){
-                string id=i==0?Quota41:Quota4;
+                string id=QuotaOrder[i];
                 var option=(StateButton)ActionButton("",delegate{ChooseQuota(id);},Ink,QuotaModel(id),3);
                 // Keep focus on the anchor across the popup's non-activating HWND.
                 // A mouse press must not fire LostKeyboardFocus before the click.
@@ -1898,26 +1901,32 @@ namespace MultiToolRelayWidget
             b.PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
                 if(e.Key==Key.Down || e.Key==Key.Up){
                     HideModelQuotaHover();
-                    int current=primaryQuota==Quota41?0:1;
-                    quotaCursor=pop.IsOpen?1-(quotaCursor<0?current:quotaCursor):current;
+                    int count=QuotaOrder.Length;
+                    int current=Array.IndexOf(QuotaOrder,primaryQuota);if(current<0)current=0;
+                    if(pop.IsOpen){
+                        int at=quotaCursor<0?current:quotaCursor;
+                        quotaCursor=(at+(e.Key==Key.Down?1:count-1))%count;
+                    } else quotaCursor=current;
                     DrawQuotas(snap);quotaPopup=pop;pop.IsOpen=true;e.Handled=true;
                 } else if(pop.IsOpen && (e.Key==Key.Enter || e.Key==Key.Space)){
-                    if(quotaCursor<0)DismissQuota();else ChooseQuota(quotaCursor==0?Quota41:Quota4);
+                    if(quotaCursor<0)DismissQuota();else ChooseQuota(QuotaOrder[Math.Max(0,Math.Min(QuotaOrder.Length-1,quotaCursor))]);
                     e.Handled=true;
                 }
             };
             b.Padding=new Thickness(5,0,4,0);
-            AutomationProperties.SetHelpText(b,T("Выбрать лимит DeepSeek на панели: ↑/↓, Enter","Choose the DeepSeek quota on the bar: ↑/↓, Enter"));
+            AutomationProperties.SetHelpText(b,T("Выбрать лимит MultiTool на панели: ↑/↓, Enter","Choose the MultiTool quota on the bar: ↑/↓, Enter"));
             quotaKey="";
             return b;
         }
         private static string NativeQuotaId(string name)
         {
-            switch((name??"").Trim().ToLowerInvariant()){
-             case "deepseek flash 4.1":case "deepseek v4.1 flash":return Quota41;
-             case "deepseek flash 4":case "deepseek v4 flash":return Quota4;
-             default:return "";
-            }
+            string value=(name??"").Trim().ToLowerInvariant();
+            if(value.Contains("multitool fast") || value=="multitool-fast")return QuotaFast;
+            if(value.Contains("4.1") && (value.Contains("flash") || value.Contains("deepseek")))return Quota41;
+            if((value.Contains("flash 4") || value.Contains("flash4") || value.Contains("v4 flash"))
+               && !value.Contains("4.1"))return Quota4;
+            if(value=="deepseek" || value.Contains("deepseek daily"))return Quota4;
+            return "";
         }
         private static Dictionary<string,object> ReadWindowQuotas()
         {
@@ -1982,11 +1991,11 @@ namespace MultiToolRelayWidget
         {
             if(quotaBadge==null || quotaRows==null)return;
             var now=NowMs;
-            double? v41=WindowQuota(windowQuotas,Quota41,now),v4=WindowQuota(windowQuotas,Quota4,now);
-            string key=primaryQuota+"|"+quotaCursor+"|"+v41+"|"+v4;
+            double? v41=WindowQuota(windowQuotas,Quota41,now),v4=WindowQuota(windowQuotas,Quota4,now),fast=WindowQuota(windowQuotas,QuotaFast,now);
+            string key=primaryQuota+"|"+quotaCursor+"|"+v41+"|"+v4+"|"+fast;
             if(quotaKey==key)return;
             quotaKey=key;
-            double? pct=primaryQuota==Quota4?v4:v41;
+            double? pct=primaryQuota==Quota41?v41:primaryQuota==Quota4?v4:fast;
             quotaBadge.Content=BrandedQuotaRing(primaryQuota,pct);
             AutomationProperties.SetName(quotaBadge,QuotaModel(primaryQuota)+" · "+MeasuredQuotaText(pct)+" · "+T("Лимиты MultiTool","MultiTool limits"));
             if(modelQuotaHover!=null && modelQuotaHover.Visibility==Visibility.Visible)ShowModelQuotaHover();
@@ -1994,8 +2003,8 @@ namespace MultiToolRelayWidget
             // native polling tick between mouse-down and mouse-up.
             for(int i=0;i<quotaOptions.Length;i++){
                 var option=quotaOptions[i];
-                string id=i==0?Quota41:Quota4;
-                double? value=i==0?v41:v4;
+                string id=QuotaOrder[i];
+                double? value=WindowQuota(windowQuotas,id,now);
                 bool active=id==primaryQuota;
                 option.UpdateActive(active);
                 option.Background=(quotaCursor<0?active:i==quotaCursor)?Layer:Clear;
@@ -2007,7 +2016,7 @@ namespace MultiToolRelayWidget
                 AutomationProperties.SetName(option,QuotaModel(id)+" · "+MeasuredQuotaText(value));
                 AutomationProperties.SetItemStatus(option,active?T("На панели","On bar"):"");
             }
-            quotaHint.Visibility=Visible(!v41.HasValue && !v4.HasValue);
+            quotaHint.Visibility=Visible(!v41.HasValue && !v4.HasValue && !fast.HasValue);
         }
         private void Footer(string state,Brush tint,string name,string timer,int queued)
         {
@@ -2024,9 +2033,14 @@ namespace MultiToolRelayWidget
             queueTitle.Visibility=Visible(!narrowDisplay && state.Length<=6);
             DrawQuotas(snap);ReadQuotasIfDue();
             bool unknown=connectionLost || snap==null;
-            queueCount.Text=unknown?"—":queued.ToString(CultureInfo.InvariantCulture);
-            queueCount.Foreground=!unknown && queued>0?Amber:Dim;
-            string hint=unknown?T("Очередь недоступна","Queue unavailable"):T("В очереди: ","Queued: ")+queueCount.Text;
+            var queue=GetDict(snap,"queue");
+            int running=unknown?0:GetInt(queue,"running",0);
+            int slots=unknown?0:GetInt(queue,"slots",0);
+            string slotText=slots>0?slots.ToString(CultureInfo.InvariantCulture):"—";
+            queueCount.Text=unknown?"—":running.ToString(CultureInfo.InvariantCulture)+"/"+slotText+" · "+queued.ToString(CultureInfo.InvariantCulture);
+            queueCount.Foreground=unknown?Dim:queued>0?Amber:running>0?Mint:Dim;
+            string hint=unknown?T("Очередь недоступна","Queue unavailable"):
+                T("Выполняется: ","Running: ")+running+T(" из "," of ")+slotText+T(" слотов · в очереди: ", " slots · queued: ")+queued.ToString(CultureInfo.InvariantCulture);
             AutomationProperties.SetHelpText(queueBadge,hint);
             AutomationProperties.SetName(queueCount,hint);
         }
@@ -2190,8 +2204,25 @@ namespace MultiToolRelayWidget
             livePreviews[Identity(item)]=desc;
             desc.VerticalAlignment=VerticalAlignment.Top;
             var modelLine=Prefix(Logo(modelId,15,true),Label(ModelName(item),12,muted,true),6);
-            var detailLine=Line(modelLine,Label("",12,fg),27);detailLine.Margin=new Thickness(0,4,highlight?52:26,0);
+            var tokenInfo=GetDict(item,"tokens");
+            string tokenSummary="",tokenHelp="";
+            if(tokenInfo!=null){
+                int total=GetInt(tokenInfo,"total",0);
+                if(total>0){
+                    tokenSummary=FormatCompactNum(total)+T(" ток."," tok.");
+                    int subs=GetInt(tokenInfo,"subagent_count",0);
+                    if(subs>0)tokenSummary+=" · "+subs+T(" суб."," sub.");
+                    tokenHelp=T("Токены: ","Tokens: ")+total+T(" (вход "," (input ")+GetInt(tokenInfo,"input",0)+
+                        T(", кэш "," cache ")+GetInt(tokenInfo,"cache_read",0)+T(", выход "," output ")+GetInt(tokenInfo,"output",0)+")";
+                    foreach(var row in GetList(tokenInfo,"by_model"))
+                        tokenHelp+="\n"+(GetStr(row,"model","unknown"))+": "+GetInt(row,"total_tokens",0)+
+                            T(" (вход "," (input ")+GetInt(row,"input_tokens",0)+T(", кэш "," cache ")+
+                            GetInt(row,"cache_read_tokens",0)+T(", выход "," output ")+GetInt(row,"output_tokens",0)+")";
+                }
+            }
+            var detailLine=Line(modelLine,Label(tokenSummary,12,fg),27);detailLine.Margin=new Thickness(0,4,highlight?52:26,0);
             var root=Clickable(item,Stack(false,heading,mark,title,desc,detailLine),bg,label);
+            if(tokenHelp!="")AutomationProperties.SetHelpText(root,tokenHelp);
             var hide=ControlOn("hide",T("Скрыть сессию","Hide session"),muted,delegate{HideRow(item);});
             FloatAction(root,hide,6,11);
             var action=highlight?ControlOn("read",T("Отметить просмотренной","Mark read"),fg,delegate{ReadOne(item);SavePrefs();DrawCards(true);}):
@@ -2270,12 +2301,17 @@ namespace MultiToolRelayWidget
         {
             return item!=null && item.ContainsKey("native_observation");
         }
+        private static bool HiddenHarnessSession(Dictionary<string,object> item)
+        {
+            string client=GetStr(item,"client",""), provider=GetStr(item,"provider","");
+            return client=="Codex" || client=="Antigravity" || provider=="codex";
+        }
         private List<Dictionary<string,object>> UnifiedSessions()
         {
-            var merged=new List<Dictionary<string,object>>(GetList(board,"sessions"));
+            var merged=new List<Dictionary<string,object>>(GetList(board,"sessions").FindAll(x=>!HiddenHarnessSession(x)));
             var identities=new HashSet<string>(merged.ConvertAll(x=>Identity(x)),StringComparer.Ordinal);
             foreach(var item in GetList(nativeBoard,"sessions")){
-                if(!identities.Add(Identity(item)))continue; // Keep Relay transcript, controls and notification state.
+                if(HiddenHarnessSession(item) || !identities.Add(Identity(item)))continue; // Keep Relay transcript, controls and notification state.
                 var native=new Dictionary<string,object>(item){{"native_observation",true}};
                 merged.Add(native);
             }
@@ -2500,7 +2536,7 @@ namespace MultiToolRelayWidget
 
         // Unpackaged widgets can read public release tags only. Only an installed
         // matching Setup can verify signed manifests or change the installation.
-        private const string WidgetVersion="0.1.0-beta.32";
+        private const string WidgetVersion="0.1.0-beta.33";
         private const string ReleasePage="https://github.com/Dzirt089/multitool-relay/releases";
         private volatile bool autoUpdate;
         private bool notifyUpdates=true, supportsUpdates, checkingUpdate;
@@ -3195,67 +3231,6 @@ namespace MultiToolRelayWidget
             _showSettings=harnessView=true;
             Build();
         }
-        private bool quotaCapabilityChecked,quotaCapabilityPending;
-        private long nextQuotaCapability;
-        private readonly HashSet<string> missingQuotaClis=new HashSet<string>(StringComparer.Ordinal);
-        private readonly HashSet<string> presentQuotaClis=new HashSet<string>(StringComparer.Ordinal);
-        private readonly HashSet<string> cliHintApps=new HashSet<string>(StringComparer.Ordinal);
-        private void AcceptQuotaCapabilities(Dictionary<string,object> result)
-        {
-            // Unknown does not establish absence. For a new unreadable result,
-            // restore a neutral icon instead of reusing an old installation offer.
-            missingQuotaClis.Clear();presentQuotaClis.Clear();cliHintApps.Clear();
-            var rows=GetList(result,"capabilities");
-            foreach(var client in HeaderQuotaClients){
-                var matches=rows.FindAll(row=>GetStr(row,"client","")==client);
-                if(matches.Count!=1)continue;
-                string cli=GetStr(matches[0],"cli","");
-                if(cli=="present")presentQuotaClis.Add(client);
-                if(cli!="missing")continue;
-                object desktop;
-                missingQuotaClis.Add(client);headerQuotas.Remove(client);
-                if(matches[0].TryGetValue("desktop",out desktop) && true.Equals(desktop))cliHintApps.Add(client);
-            }
-        }
-        private void PollQuotaCapabilities()
-        {
-            // One metadata-only probe on the visible Home screen. A visible
-            // quota page can recheck later (e.g. after the user installs a CLI).
-            // No provider process is launched by this adapter operation.
-            if(UseDemoFixtures || !_win.IsVisible || _closing || folding || !(IsHome || AtHarnessQuotas) ||
-                IsHome && quotaCapabilityChecked || quotaCapabilityPending || harnessQuotaPending ||
-                watch.ElapsedMilliseconds<nextQuotaCapability)return;
-            quotaCapabilityPending=true;quotaCapabilityChecked=true;
-            Adapter(new Dictionary<string,object>{{"op","harness_quota_capabilities"}},delegate(Dictionary<string,object> result){
-                quotaCapabilityPending=false;nextQuotaCapability=watch.ElapsedMilliseconds+60000;
-                AcceptQuotaCapabilities(result);
-                if(!_win.IsVisible || _closing || folding)return;
-                if(AtHarnessQuotas){DrawHarnessQuotas();PollHarnessQuotas();}
-                else if(IsHome)PaintQuotaTab();
-            });
-        }
-        private Border QuotaCliHint(string client)
-        {
-            if(!cliHintApps.Contains(client))return null;
-            var title=Prefix(Logo(client,16),Label(client+" · "+T("Квоты через CLI","Quotas via CLI"),12,Soft),7);
-            var guide=ActionButton(T("Инструкция ↗","Guide ↗"),delegate{OpenQuotaCliGuide(client);},Sky,
-                client+" · "+T("Официальная инструкция по CLI","Official CLI guide"));
-            guide.Height=25;
-            AutomationProperties.SetAutomationId(guide,"relay-quota-cli-guide-"+client.ToLowerInvariant());
-            AutomationProperties.SetHelpText(guide,T("Установка CLI не обязательна. Откроется справка производителя.",
-                "The CLI is optional. Opens the provider's official guide."));
-            return SettingsCard(Line(title,guide,31),"relay-quota-cli-hint-"+client.ToLowerInvariant());
-        }
-        private void OpenQuotaCliGuide(string client)
-        {
-            if(_demoMode || !_win.IsVisible || !AtHarnessQuotas || !cliHintApps.Contains(client))return;
-            string page=client=="Codex"?"https://developers.openai.com/codex/cli/":
-                client=="Antigravity"?"https://antigravity.google/docs/cli/getting-started?app=antigravity":"";
-            if(page=="")return;
-            try{using(Process.Start(new ProcessStartInfo(page){UseShellExecute=true})){}}
-            catch {Notice(T("Не удалось открыть инструкцию","Could not open the guide"));Refresh();}
-        }
-
         private bool harnessQuotaView, harnessQuotaPending, harnessQuotaDirty;
         private long nextHarnessQuota, firstQuotaReset;
         private Dictionary<string,object> harnessQuotaData;
@@ -3272,7 +3247,7 @@ namespace MultiToolRelayWidget
             b.Height=36;b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             b.Padding=new Thickness(3,0,3,0);
             var marks=Stack(true);
-            if(!narrowDisplay)foreach(string client in new[]{"Codex","Antigravity","OpenCode","T3"}){
+            if(!narrowDisplay)foreach(string client in new[]{"deepseek","multitool","OpenCode","T3"}){
                 var mark=Logo(client,17);mark.Margin=new Thickness(0,0,9,0);
                 marks.Children.Add(mark);
             }
@@ -3300,20 +3275,16 @@ namespace MultiToolRelayWidget
             }
             harnessData=_json.DeserializeObject(@"{
                 ""sessions"":[
-                  {""client"":""Codex"",""id"":""019acdef-1111-7000-8000-300001abcdef"",""state"":""running""},
                   {""client"":""OpenCode"",""id"":""ses_demo3b10a7"",""provider"":""opencode"",""model"":""deepseek-v4.1-flash"",""state"":""running""},
-                  {""client"":""T3"",""id"":""demo671c21"",""provider"":""codex"",""model"":""gpt-5"",""state"":""running""},
-                  {""client"":""Antigravity"",""id"":""demo7a3b8c"",""provider"":"""",""model"":"""",""state"":""idle""},
                   {""client"":""T3"",""id"":""demo782fa4"",""provider"":""multitool-opencode"",""model"":""deepseek-v4-flash"",""state"":""done""}],
-                ""apps"":[{""client"":""Antigravity"",""kind"":""app"",""installed"":true,""running"":true}],
-                ""issues"":[],""warnings"":[]}") as Dictionary<string,object>;
+                ""apps"":[],""issues"":[],""warnings"":[]}") as Dictionary<string,object>;
             int i=0;
             foreach(var row in GetList(harnessData,"sessions"))row["updated"]=NowMs-120000*i++;
             DrawHarnesses();
         }
         private void PollHarnesses()
         {
-            if(AtHarnessQuotas){PollQuotaCapabilities();PollHarnessQuotas();return;}
+            if(AtHarnessQuotas){PollHarnessQuotas();return;}
             // One request in flight, only while on screen. Do not let a late
             // adapter response replace a newer page, or keep stale jobs "running".
             if(UseDemoFixtures || (!AtHarnesses && !IsHome) || !_win.IsVisible || _closing || folding ||
@@ -3338,20 +3309,10 @@ namespace MultiToolRelayWidget
             if(UseDemoFixtures){
                 harnessQuotaData=_json.DeserializeObject(@"{
                     ""providers"":[
-                      {""client"":""Codex"",""status"":""available"",""windows"":[
-                        {""remaining"":68,""minutes"":300},{""remaining"":23,""minutes"":10080}]},
-                      {""client"":""Antigravity"",""status"":""available"",""windows"":[
-                        {""label"":""Gemini"",""remaining"":84,""minutes"":300},
-                        {""label"":""Claude/GPT"",""remaining"":0,""minutes"":300}]},
                       {""client"":""OpenCode"",""status"":""unsupported""},
                       {""client"":""T3"",""status"":""unsupported""}]}") as Dictionary<string,object>;
-                foreach(var provider in GetList(harnessQuotaData,"providers"))
-                    foreach(var window in GetList(provider,"windows"))
-                        window["resets"]=NowMs/1000+(GetInt(window,"minutes",0)==300?7200:259200);
-                AcceptHeaderQuotas(harnessQuotaData,NowMs);
                 DrawHarnessQuotas();return;
             }
-            PollQuotaCapabilities();
             if(!harnessQuotaPending && watch.ElapsedMilliseconds<nextHarnessQuota)DrawHarnessQuotas();
             else {
                 harnessHost.Children.Add(SettingsCard(Label(T("Читаю квоты…","Reading quotas…"),13,Dim),"relay-harness-quota-loading"));
@@ -3364,12 +3325,11 @@ namespace MultiToolRelayWidget
             if(harnessQuotaDirty || (firstQuotaReset>0 && NowMs/1000>=firstQuotaReset))DrawHarnessQuotas();
             // Navigation, visibility changes and repeated ticks share one in-flight
             // request and a one-minute, in-memory cooldown, including failed reads.
-            if(quotaCapabilityPending || harnessQuotaPending || watch.ElapsedMilliseconds<nextHarnessQuota)return;
+            if(harnessQuotaPending || watch.ElapsedMilliseconds<nextHarnessQuota)return;
             harnessQuotaPending=true;nextHarnessQuota=watch.ElapsedMilliseconds+60000;
             Adapter(new Dictionary<string,object>{{"op","harness_quotas"}},delegate(Dictionary<string,object> result){
                 harnessQuotaPending=false;
                 harnessQuotaData=result;harnessQuotaDirty=true;
-                AcceptHeaderQuotas(result,NowMs);
                 if(!_win.IsVisible || _closing || folding)return;
                 if(AtHarnessQuotas)DrawHarnessQuotas();
                 else if(IsHome)PaintQuotaTab();
@@ -3422,8 +3382,7 @@ namespace MultiToolRelayWidget
                 }
             if(rows.Children.Count==0)return null;
             string caption=restricted?T("Доступ ограничен","Access restricted"):"";
-            string source=client=="OpenCode" && (status=="available" || restricted)?" Go":
-                (client=="Codex" || client=="Antigravity") && status!="not_configured"?" CLI":"";
+            string source=client=="OpenCode" && (status=="available" || restricted)?" Go":"";
             var name=Prefix(Logo(client,19),Label(client+source,13,Ink,true));
             var head=Line(name,Label(caption==""?T("Остаток","Remaining"):narrowDisplay?"":caption,12,restricted?Amber:Dim,restricted),34);
             if(narrowDisplay && caption!=""){
@@ -3437,79 +3396,30 @@ namespace MultiToolRelayWidget
         {
             var projected=new List<Dictionary<string,object>>();
             var now=NowMs;
-            foreach(var id in new[]{Quota41,Quota4}){
+            foreach(var id in QuotaOrder){
                 var value=WindowQuota(windowQuotas,id,now);
-                if(value.HasValue)projected.Add(new Dictionary<string,object>{{"label",QuotaLabel(id)},{"remaining",value.Value}});
+                if(value.HasValue)projected.Add(new Dictionary<string,object>{{"label",QuotaModel(id)},{"remaining",value.Value}});
             }
             return new Dictionary<string,object>{{"status","available"},{"windows",projected.ToArray()}};
         }
         private string MultiToolQuotaKey(){return _json.Serialize(MultiToolQuotaProvider());}
-        private sealed class HeaderQuota
-        {
-            public double Percent;
-            public long Observed,Reset;
-        }
-        private static readonly string[] HeaderQuotaClients={"Codex","Antigravity"};
-        private readonly Dictionary<string,HeaderQuota> headerQuotas=new Dictionary<string,HeaderQuota>(StringComparer.Ordinal);
-        private void AcceptHeaderQuotas(Dictionary<string,object> response,long now)
-        {
-            // This is fed by the explicit quota page only. No app-server or CLI
-            // invocation is allowed from painting or hovering the Home header.
-            var providers=GetList(response,"providers");
-            foreach(string client in HeaderQuotaClients){
-                var candidates=providers.FindAll(p=>GetStr(p,"client","")==client);
-                if(candidates.Count==0)continue;
-                if(candidates.Count!=1){headerQuotas.Remove(client);continue;}
-                var provider=candidates[0];string status=GetStr(provider,"status","");
-                if(status=="unavailable")continue; // The unrelated provider may still be current.
-                headerQuotas.Remove(client); // Explicit loss of access is not a transient read error.
-                if(status!="available")continue;
-                var windows=GetList(provider,"windows").FindAll(w=>MeasuredCount(w,"minutes",1)==300 &&
-                    (client!="Antigravity" || GetStr(w,"label","")=="Gemini"));
-                if(windows.Count!=1)continue;
-                var row=windows[0];object raw;
-                if(!row.TryGetValue("remaining",out raw) || !(raw is int || raw is long || raw is double || raw is decimal))continue;
-                var pct=QuotaValue(raw);
-                long reset=Stamp(row,"resets");
-                if(!pct.HasValue || reset<0 || reset>253402300799 || reset>0 && reset<=now/1000)continue;
-                // A real measured window after discovery is newer evidence than "missing".
-                missingQuotaClis.Remove(client);cliHintApps.Remove(client);presentQuotaClis.Add(client);
-                headerQuotas[client]=new HeaderQuota{Percent=pct.Value,Observed=now,Reset=reset};
-            }
-        }
-        private double? HeaderQuotaPercent(string client,long now)
-        {
-            HeaderQuota value;
-            if(!headerQuotas.TryGetValue(client,out value))return null;
-            if(now<value.Observed || now-value.Observed>120000 ||
-                value.Reset>0 && now/1000>=value.Reset)return null;
-            return value.Percent;
-        }
         private void PaintQuotaTab()
         {
             if(quotasTab==null)return;
             var now=NowMs;
-            var codex=HeaderQuotaPercent("Codex",now);var gemini=HeaderQuotaPercent("Antigravity",now);
-            bool showCodex=!missingQuotaClis.Contains("Codex"),showGemini=!missingQuotaClis.Contains("Antigravity");
-            var key=showCodex+"|"+codex+"|"+showGemini+"|"+gemini;
-            if(key.Equals(quotasTab.Tag))return;
-            quotasTab.Tag=key;
+            var key=new StringBuilder();
             string name=T("Квоты","Quotas");
             var marks=Stack(true);
-            if(showCodex){
-                marks.Children.Add(BrandedQuotaRing("Codex",codex));
-                name+=" · Codex · "+QuotaPeriod(300)+": "+MeasuredQuotaText(codex,true);
-            }
-            if(showGemini){
-                var mark=BrandedQuotaRing("Antigravity",gemini);
-                if(showCodex)mark.Margin=new Thickness(3,0,0,0);
+            foreach(var id in QuotaOrder){
+                var pct=WindowQuota(windowQuotas,id,now);
+                key.Append(id).Append('=').Append(pct).Append('|');
+                var mark=BrandedQuotaRing(id,pct);
+                if(marks.Children.Count>0)mark.Margin=new Thickness(3,0,0,0);
                 marks.Children.Add(mark);
-                name+=" · Antigravity Gemini · "+QuotaPeriod(300)+": "+MeasuredQuotaText(gemini,true);
+                name+=" · "+QuotaModel(id)+" · "+MeasuredQuotaText(pct,true);
             }
-            if(!showCodex && !showGemini){
-                var mark=Glyph("gauge",homeQuota?Ink:Dim,18);
-                mark.IsHitTestVisible=false;marks.Children.Add(mark);
-            }
+            if(key.ToString().Equals(quotasTab.Tag))return;
+            quotasTab.Tag=key.ToString();
             quotasTab.Content=marks;
             AutomationProperties.SetName(quotasTab,name);
             AutomationProperties.SetHelpText(quotasTab,T("Откройте «Квоты», чтобы загрузить значения.","Open Quotas to load the values."));
@@ -3527,27 +3437,16 @@ namespace MultiToolRelayWidget
                 var multi=HarnessQuotaCard("MultiTool",MultiToolQuotaProvider());
                 if(multi!=null)harnessHost.Children.Add(multi);
             }
-            if(providers.Count==0 && cliHintApps.Count==0 && presentQuotaClis.Count==0){
-                harnessHost.Children.Add(SettingsCard(Paragraph(harnessQuotaPending || quotaCapabilityPending?
+            if(providers.Count==0 && harnessHost.Children.Count==0){
+                harnessHost.Children.Add(SettingsCard(Paragraph(harnessQuotaPending?
                     T("Читаю квоты…","Reading quotas…"):T("Не удалось получить квоты. Повторю через минуту.",
                     "Quotas unavailable. Retrying in a minute."),13,Dim),"relay-harness-quota-error"));
                 return;
             }
-            foreach(string client in new[]{"Codex","Antigravity","OpenCode","T3"}){
+            foreach(string client in new[]{"OpenCode","T3"}){
                 var provider=providers.Find(p=>GetStr(p,"client","")==client);
-                var card=missingQuotaClis.Contains(client)?null:HarnessQuotaCard(client,provider);
+                var card=HarnessQuotaCard(client,provider);
                 if(card!=null)harnessHost.Children.Add(card);
-                else if(presentQuotaClis.Contains(client)){
-                    var owner=Prefix(Logo(client,16),Label(client,12,Soft),7);
-                    var label=harnessQuotaPending || quotaCapabilityPending || watch.ElapsedMilliseconds>=nextHarnessQuota?
-                        T("Загрузка…","Loading…"):T("Квота недоступна","Quota unavailable");
-                    harnessHost.Children.Add(SettingsCard(Line(owner,Label(label,12,Dim),31),
-                        "relay-quota-cli-unavailable-"+client.ToLowerInvariant()));
-                }
-            }
-            foreach(var client in HeaderQuotaClients){
-                var hint=QuotaCliHint(client);
-                if(hint!=null)harnessHost.Children.Add(hint);
             }
             if(harnessHost.Children.Count==0)
                 harnessHost.Children.Add(SettingsCard(Paragraph(T("Нет доступных квот. Обновлю через минуту.",
@@ -3558,7 +3457,6 @@ namespace MultiToolRelayWidget
             switch(value){
                 case "multitool-local":case "multitool-opencode":return "MultiTool Relay";
                 case "opencode":return "OpenCode";
-                case "codex":return "Codex";
                 case "":return T("Не указан","Not specified");
                 default:return value;
             }
@@ -3626,8 +3524,7 @@ namespace MultiToolRelayWidget
             var label=client+"   ·   "+id.Substring(Math.Max(0,id.Length-6));
             var detail=provider==""?"":HarnessProvider(provider);
             if(modelId!="")detail+=(detail==""?"":"  ·  ")+ShortModel(modelId);
-            if(detail=="")detail=client=="Codex"?T("Локальный сеанс","Local session"):
-                T("Модель не указана","Model not reported");
+            if(detail=="")detail=T("Модель не указана","Model not reported");
             var stateText=Label(HarnessState(state),12,color,true);
             var age=Label(Age(Stamp(item)),11,Dim);
             stateText.TextAlignment=age.TextAlignment=TextAlignment.Right;
@@ -3657,7 +3554,7 @@ namespace MultiToolRelayWidget
         private void DrawHarnesses()
         {
             var rows=GetList(harnessData,"sessions");
-            rows.RemoveAll(row=>hidden.Contains(Identity(row)));
+            rows.RemoveAll(row=>hidden.Contains(Identity(row)) || HiddenHarnessSession(row));
             int count=rows.Count;
             if(rows.Count>harnessLimit)rows.RemoveRange(harnessLimit,rows.Count-harnessLimit);
             // A new answer can arrive in the same session, even with the same model.
@@ -3678,16 +3575,6 @@ namespace MultiToolRelayWidget
             }
             harnessKey=key;harnessEvidence=null;
             harnessHost.Children.Clear();
-            foreach(var app in apps) {
-                if(GetStr(app,"client","")!="Antigravity" || GetStr(app,"kind","")!="app")continue;
-                object running;
-                string state=app.TryGetValue("running",out running) && running is bool?
-                    ((bool)running?T("Открыто","Open"):T("Закрыто","Closed")):T("Нет данных","Unknown");
-                var status=Line(Prefix(Logo("Antigravity",19),Label("Antigravity",13,Ink,true)),Label(state,12,Soft,true),32);
-                var caption=Label(T("Приложение","Application"),12,Dim);
-                caption.Margin=new Thickness(27,-3,0,6);
-                harnessHost.Children.Add(SettingsCard(Stack(false,status,caption),"relay-harnesses-app"));
-            }
             var list=Stack(false);
             list.Children.Add(Line(Label(T("Сеансы","Sessions")+(harnessData==null?"":"  ·  "+count),13,Ink,true),
                 Label(T("Только просмотр","Read only"),12,Dim),31));
@@ -5318,7 +5205,6 @@ namespace MultiToolRelayWidget
             var quotaClock=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(1250)};
             quotaClock.Tick+=delegate {
                 if(!_win.IsVisible){HideModelQuotaHover();return;}
-                if(IsHome)PollQuotaCapabilities();
                 if(IsHome || homeQuota){ReadQuotasIfDue();PaintQuotaTab();if(IsHome)DrawQuotas(snap);}
             };
             quotaClock.Start();
@@ -5726,6 +5612,7 @@ namespace MultiToolRelayWidget
         {
             if (string.IsNullOrEmpty(model)) return "Model";
             if (model == "deepseek-v4.1-flash") return "DeepSeek V4.1 Flash";
+            if (model == "multitool-fast") return "Multitool Fast";
             if (model == "deepseek-v4-flash") return "DeepSeek V4 Flash";
             if (model == "gigachat-4-moa") return "GigaChat 4 MoA";
             if (model == "gigachat-4") return "GigaChat 4";
@@ -5787,9 +5674,9 @@ namespace MultiToolRelayWidget
         {
             var raw = @"{
               ""status"": ""ok"",
-              ""models"": [""deepseek-v4.1-flash"", ""deepseek-v4-flash"", ""gigachat-4"", ""gigachat-4-moa""],
+              ""models"": [""deepseek-v4.1-flash"", ""multitool-fast"", ""deepseek-v4-flash"", ""gigachat-4"", ""gigachat-4-moa""],
               ""worker"": { ""stage"": ""generating"" },
-              ""queue"": { ""queued"": 0, ""running"": 1, ""capacity"": 4 },
+              ""queue"": { ""queued"": 0, ""running"": 1, ""slots"": 4, ""capacity"": 16 },
               ""stats"": { ""completed"": 3, ""tools"": 2, ""errors"": 1, ""total_tokens"": 14820 },
               ""config"": { ""idle_timeout"": 300, ""request_deadline"": 3600, ""max_queue_wait"": 300, ""enabled"": true },
               ""active_jobs"": [{""id"":""a01234567890"", ""phase"":""running""}],

@@ -580,6 +580,10 @@ def _dsh_parse(path, transcript=False):
     last_assistant = ""
     usage_total = None
     pending = {}
+    session_parent, session_depth = "", 0
+    current_model = current_provider = ""
+    tokens = dict(input=0, output=0, cache_read=0, total=0, calls=0)
+    by_model = {}
     with _zstd.ZstdFile(path, "rb") as stream:
         for raw in stream:
             try:
@@ -596,10 +600,12 @@ def _dsh_parse(path, transcript=False):
                 if session is not None:
                     continue
                 sid = record.get("id")
-                # Delegated subagent transcripts are not top-level chats.
-                if (not isinstance(sid, str) or record.get("parentSession")
-                        or record.get("delegationDepth")):
+                if not isinstance(sid, str):
                     return None
+                parent = record.get("parentSession")
+                session_parent = parent if isinstance(parent, str) else ""
+                depth = record.get("delegationDepth")
+                session_depth = depth if type(depth) is int and depth >= 0 else 0
                 session = record
                 continue
             if session is None:
@@ -613,8 +619,10 @@ def _dsh_parse(path, transcript=False):
                 value = data.get("model")
                 if isinstance(value, str) and value.strip():
                     model = value.strip()
+                    current_model = model
                     if isinstance(data.get("provider"), str):
                         provider = data["provider"]
+                        current_provider = provider
                     variant = data.get("reasoningEffort") if isinstance(data.get("reasoningEffort"), str) else ""
             elif kind == "turn/start":
                 current_turn = data.get("turn")
@@ -646,11 +654,27 @@ def _dsh_parse(path, transcript=False):
                             prompt = usage.get("inputTokens")
                             completion = usage.get("outputTokens")
                             total = usage.get("totalTokens")
+                            cache = usage.get("cacheReadTokens", 0)
                             if (type(prompt) is int and type(completion) is int and type(total) is int
-                                    and prompt >= 0 and completion >= 0 and total == prompt + completion):
+                                    and type(cache) is int and prompt >= 0 and completion >= 0 and cache >= 0
+                                    and total == prompt + completion + cache):
                                 usage_ok = True
-                                if type(total) is int and total > 0:
+                                if total > 0:
                                     usage_total = total
+                                tokens["input"] += prompt
+                                tokens["output"] += completion
+                                tokens["cache_read"] += cache
+                                tokens["total"] += total
+                                tokens["calls"] += 1
+                                key = (current_model or model or "unknown", current_provider or provider or "")
+                                entry = by_model.setdefault(key, dict(model=key[0], provider=key[1], input_tokens=0,
+                                                                     output_tokens=0, cache_read_tokens=0,
+                                                                     total_tokens=0, calls=0))
+                                entry["input_tokens"] += prompt
+                                entry["output_tokens"] += completion
+                                entry["cache_read_tokens"] += cache
+                                entry["total_tokens"] += total
+                                entry["calls"] += 1
                         if transcript:
                             line = dict(role="assistant", text=text)
                             if usage_ok:
@@ -686,9 +710,11 @@ def _dsh_parse(path, transcript=False):
         preview = _dsh_one_line(reason["message"], 200)
     if not preview and pending:
         preview = _dsh_one_line("approval: " + next(iter(pending.values()), "request"), 200)
+    tokens["by_model"] = list(by_model.values())
     row = dict(client=DSH_CLIENT, id=sid, title=_dsh_one_line(title, 120),
                path=cwd, model=model, provider=provider, mode="", updated=updated, viewed=0,
                started=started, ended=ended, variant=variant, branch="", state=state, kind="",
+               parent_session=session_parent, delegation_depth=session_depth, tokens=tokens,
                preview=preview)
     if not row["title"]:
         row["title"] = _dsh_one_line(first_user, 120)
@@ -700,25 +726,86 @@ def _dsh_parse(path, transcript=False):
     return row
 
 
+_DSH_CACHE = {}
+
+
+def _dsh_parse_cached(path):
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if key in _DSH_CACHE:
+        return _DSH_CACHE[key]
+    row = _dsh_parse(path)
+    if len(_DSH_CACHE) > 1024:
+        _DSH_CACHE.clear()
+    _DSH_CACHE[key] = row
+    return row
+
+
 def dsh_list(warnings=None):
     warnings = warnings if warnings is not None else []
     if _zstd is None:
         return [], [], set()
-    sessions = []
     try:
         files = _dsh_files()
     except OSError:
         return [], [], set()
+    parsed = []
     for path in files:
-        if len(sessions) >= 16:
-            break
         try:
-            row = _dsh_parse(path)
+            row = _dsh_parse_cached(path)
         except (OSError, ValueError, UnicodeError, _zstd.ZstdError):
             warnings.append("DeepSeek:partial")
             continue
         if row is not None:
-            sessions.append(row)
+            parsed.append(row)
+    by_id = {row["id"]: row for row in parsed}
+    children = {}
+    for row in parsed:
+        parent = row.get("parent_session") or ""
+        if parent:
+            children.setdefault(parent, []).append(row)
+
+    def aggregate(base, seen):
+        tok = {k: base["tokens"].get(k, 0) for k in ("input", "output", "cache_read", "total", "calls")}
+        models = {(m["model"], m["provider"]): dict(m) for m in base["tokens"].get("by_model", [])}
+        subs = []
+        for child in children.get(base["id"], []):
+            if child["id"] in seen:
+                continue
+            seen.add(child["id"])
+            ctok, cmodels, csubs = aggregate(child, seen)
+            for key in tok:
+                tok[key] += ctok[key]
+            for key, model in cmodels.items():
+                if key in models:
+                    for field in ("input_tokens", "output_tokens", "cache_read_tokens", "total_tokens", "calls"):
+                        models[key][field] += model[field]
+                else:
+                    models[key] = model
+            subs.append(dict(id=child["id"], model=child.get("model", ""), provider=child.get("provider", ""),
+                             state=child.get("state", ""), depth=child.get("delegation_depth", 0),
+                             tokens={k: ctok[k] for k in ("input", "output", "cache_read", "total", "calls")}))
+            subs.extend(csubs)
+        return tok, models, subs
+
+    sessions = []
+    for base in parsed:
+        parent = base.get("parent_session") or ""
+        if parent and parent in by_id:
+            continue
+        row = dict(base)
+        tok, models, subs = aggregate(base, {base["id"]})
+        tok["by_model"] = list(models.values())
+        tok["subagent_count"] = len(subs)
+        tok["active_subagents"] = sum(1 for sub in subs if sub.get("state") == "running")
+        row["tokens"] = tok
+        row["subagents"] = subs
+        sessions.append(row)
+    sessions.sort(key=lambda item: item.get("updated", 0), reverse=True)
+    sessions = sessions[:16]
     projects = list(dict.fromkeys(s["path"] for s in sessions if s["path"]))
     return sessions, projects, set()
 

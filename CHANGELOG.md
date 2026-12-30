@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-beta.33
+
+- DSH-native: one native OpenCode session per DSH conversation with delta-only continuation; native DSML/GCML tool-call prompts with JSON fallback only on format errors.
+- DSH-native SSE: `reasoning_content`, chunked `tool_calls` arguments, and `usage` always sent at the end for DSH clients.
+- Context control: tool-result trimming (`MT_TOOL_RESULT_CHARS`=8000), history compaction (`MT_HISTORY_CHARS`=240000, `MT_HISTORY_KEEP`=16), and routine reasoning downgrade max→high→medium.
+- Recovery: bounded gateway retries (`MT_PROMPT_MAX_RETRIES`=1; `UPSTREAM_GATEWAY` afterwards), session state preserved on non-format failures, full-history replay only for format/empty-output or missing-session failures.
+- MultiTool Fast (`multitool-fast`) model support and configurable parallel request slots refreshed at runtime.
+- DSH session token/subagent summaries and widget updates.
+
 ## 0.1.0-beta.20
 
 - Set the MultiTool Relay DSH provider to maximum reasoning effort with the static header `X-MultiTool-Variant: max` for `deepseek-v4.1-flash`.

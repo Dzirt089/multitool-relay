@@ -6,7 +6,7 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Windows Pytho
 $widget = Join-Path $PSScriptRoot 'widget.ps1'
 $isolated = Join-Path ([IO.Path]::GetTempPath()) ('Relay-Harness-Live-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($isolated)
-$runtime = @{ python = $python } | ConvertTo-Json -Compress
+$runtime = @{ python = $python; parallel_requests = 4 } | ConvertTo-Json -Compress
 [IO.File]::WriteAllText((Join-Path $isolated 'runtime.json'), $runtime, [Text.UTF8Encoding]::new($false))
 $view = if ($Quotas) { '-HarnessQuotas' } else { '-Harnesses' }
 $hostExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
