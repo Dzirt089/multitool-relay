@@ -1,4 +1,4 @@
-import tempfile,subprocess,time,json,sys,os,urllib.request,threading,shutil,socket
+﻿import tempfile,subprocess,time,json,sys,os,urllib.request,threading,shutil,socket
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from setup_global import ensure_vendor
@@ -103,7 +103,7 @@ def test():
     return urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}'+path,None if body is None else json.dumps(body).encode(),{'x-api-key':'synthetic-only','Content-Type':'application/json','anthropic-version':'2023-06-01'}),timeout=10)
    with areq('/health') as r:
     health=json.load(r)
-   assert health['status']=='ok' and health['worker']['stage']=='listening' and len(health['models'])==4 and health['queue']['capacity']==4
+   assert health['status']=='ok' and health['worker']['stage']=='listening' and len(health['models'])==4 and health['queue']['capacity']==16
    print('PASS /health reports bridge status, models, worker stage, and queue')
    # Anthropic /v1/messages non-streaming text
    def a_text_runner():

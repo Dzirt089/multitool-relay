@@ -79,7 +79,8 @@ with tempfile.TemporaryDirectory(prefix="mt-hardening-test-") as td:
   assert mock(msg,'valid history',headers={'Idempotency-Key':'bad-history'})[0]==200
   print("PASS malformed history is rejected before reserving slots or replay keys",flush=True)
   clients=[]; ids=[]
-  for _ in range(4):
+  capacity=req('/health')[1]['queue']['capacity']
+  for _ in range(capacity):
    c=make_client(msg);clients.append(c);ids.append(claim()['id'])
   assert post(msg)[0]==429
   assert req('/status',{'id':ids[0]})[1]['status']=='running'

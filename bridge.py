@@ -1,4 +1,4 @@
-import io,os,sys,json,threading,queue,uuid,time,urllib.request,hmac,re,base64,binascii,socket,select,hashlib,math
+﻿import io,os,sys,json,threading,queue,uuid,time,urllib.request,hmac,re,base64,binascii,socket,select,hashlib,math
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from collections import deque
@@ -142,7 +142,8 @@ def prepare_tools(d):
   validators[name]=Draft202012Validator(schema,registry=Registry())
  return tools,validators
 
-gate=threading.BoundedSemaphore(4)
+GATE_CAPACITY=int(os.environ.get("MT_BRIDGE_CAPACITY","16"))
+gate=threading.BoundedSemaphore(GATE_CAPACITY)
 secret=(ROOT/'local.key').read_text().strip()
 UPSTREAM_ERRORS={
  'CONTEXT_OVERFLOW':(400,'context_length_exceeded','MultiTool rejected the request: context is too long.'),
@@ -623,7 +624,7 @@ def build_status_snapshot(include_live=False):
    stats=dict(session_stats)
    native_diag={'stats':{**native_stats,'by_reason':dict(native_stats['by_reason'])},'state':dict(native_state)}
    cfg={'idle_timeout':IDLE_TIMEOUT,'request_deadline':REQUEST_DEADLINE,'max_queue_wait':MAX_QUEUE_WAIT,'enabled':(ROOT/'enabled').is_file()}
- out={'status':'ok','models':list(MODELS),'worker':worker,'queue':{'queued':queued,'running':running,'capacity':4},'active':active}
+  out={'status':'ok','models':list(MODELS),'worker':worker,'queue':{'queued':queued,'running':running,'capacity':GATE_CAPACITY},'active':active}
  if include_live:
   out['live']=live
   out['history']=hist
@@ -636,9 +637,11 @@ def build_status_snapshot(include_live=False):
 
 class Server(BaseHTTPRequestHandler):
  def log_message(self,*args): pass
- def send(self,code,obj):
+ def send(self,code,obj,headers=None):
   raw=json.dumps(obj).encode()
-  self.send_response(code); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
+  self.send_response(code); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(raw)))
+  for k,v in (headers or {}).items(): self.send_header(str(k),str(v))
+  self.end_headers(); self.wfile.write(raw)
  def auth(self):
   bearer=hmac.compare_digest(self.headers.get('Authorization','').encode(),('Bearer '+secret).encode())
   apikey=hmac.compare_digest(self.headers.get('x-api-key','').encode(),secret.encode())
@@ -896,8 +899,8 @@ class Server(BaseHTTPRequestHandler):
    now=time.monotonic()
    for k in [k for k,v in keys.items() if v<=now]:keys.pop(k,None)
    if digest is not None and digest in keys:rejection=(409,{'error':{'message':'Request key already admitted; do not replay tools blindly.','code':'duplicate_request'}})
-   elif digest is not None and len(keys)>=KEY_CAPACITY:rejection=(429,{'error':{'message':'Bridge request ledger is full.','code':'bridge_busy'}})
-   elif not gate.acquire(blocking=False):rejection=(429,{'error':{'message':'Bridge request queue is full.','code':'bridge_busy'}})
+   elif digest is not None and len(keys)>=KEY_CAPACITY:rejection=(429,{'error':{'message':'Bridge request ledger is full.','code':'bridge_busy'}},{'Retry-After':'2'})
+   elif not gate.acquire(blocking=False):rejection=(429,{'error':{'message':'Bridge request queue is full.','code':'bridge_busy'}},{'Retry-After':'2'})
    # A long-running job must not become replayable while it is still active.
    elif digest is not None:keys[digest]=float('inf')
   if rejection:return self.send(*rejection)
