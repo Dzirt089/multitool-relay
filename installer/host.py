@@ -131,7 +131,7 @@ def check_health(py,root,env):
             except OSError:
                 time.sleep(.1)
                 continue
-            if doc.get('status')!='ok' or len(doc.get('models',[]))!=4:
+            if doc.get('status')!='ok' or len(doc.get('models',[]))!=5:
                 raise RuntimeError('Unexpected sandbox bridge health')
             return
         raise RuntimeError('Sandbox bridge health check timed out')
@@ -171,7 +171,7 @@ def configure(mode,binary=None):
     run_relay(*args)
     status('validate')
     runtime,_=relay.load(relay.targets['runtime'])
-    names={'deepseek-v4.1-flash','deepseek-v4-flash','gigachat-4','gigachat-4-moa'}
+    names={'deepseek-v4.1-flash','multitool-fast','deepseek-v4-flash','gigachat-4','gigachat-4-moa'}
     key_file=relay.root/'local.key'
     common=(relay.plugin_uri in relay.load(relay.mt)[0].get('plugin',[]) and
             runtime['python']==sys.executable and (relay.root/'enabled').is_file() and
