@@ -137,6 +137,7 @@ await import("node:fs").then(fs=>fs.rmSync(longRoot,{recursive:true,force:true})
   assert.equal(prompts.length,1);
   assert.match(prompts[0].body.parts[0].text,/<｜DSML｜tool_calls>/);
   assert.match(prompts[0].body.parts[0].text,/<\/｜DSML｜tool_calls>/);
+  assert.match(prompts[0].body.parts[0].text,/Return exactly one tool call per response/);
   console.log("PASS native DSML tool call is the primary format");
 }
 
@@ -290,4 +291,40 @@ await import("node:fs").then(fs=>fs.rmSync(longRoot,{recursive:true,force:true})
   assert.equal(creates,1,"session state preserved after non-format failure");
   assert.equal(prompts,3);
   console.log("PASS non-format delta error is reported without full-context replay");
+}
+
+// 7) A delta reply with the exact single-bar DSML calls envelope and two invokes
+//    must recover the first advertised call when parallel calls are disabled;
+//    it must not trigger a full fallback or create a new OpenCode session.
+{
+  let creates=0, prompts=0;
+  const dsmlTools=[{name:"bash"},{name:"read"}];
+  const twoReads='<｜DSML｜calls>\n<｜DSML｜invoke name="read">\n<｜DSML｜parameter name="file_path" string="true">D:\\Harness\\multitool-relay\\VALIDATION.md</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name="read">\n<｜DSML｜parameter name="file_path" string="true">D:\\Harness\\multitool-relay\\CHANGELOG.md</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜calls>';
+  const ctx={client:{session:{
+    create:async()=>{creates++;return {data:{id:"ses_delta_format"}};},
+    prompt:async req=>{
+      prompts++;
+      const text=prompts===1?'{"call":{"name":"bash","arguments":{"command":"git status"}}}':twoReads;
+      return {data:{parts:[{type:"text",text}],info:{variant:req.body.variant}}};
+    },
+  }}};
+  clearSessionCache();
+  const deltaModels=[{providerID:"deepseek",modelID:model,variants:["max"]}];
+  const job={model,variant:"max",stream:false,dshNative:true,dshSession:"delta-format-dsh",tools:dsmlTools};
+  const first=await run(ctx,".",{...job,messages:[{role:"user",content:"start"}]},deltaModels,()=>{});
+  assert.equal(first.call.name,"bash");
+  const before=getNativeDiagnostics().counters;
+  const history=[
+    {role:"user",content:"start"},
+    {role:"assistant",content:null,tool_calls:[{id:"call_1",type:"function",function:{name:"bash",arguments:'{"command":"git status"}'}}]},
+    {role:"tool",tool_call_id:"call_1",content:"clean"},
+  ];
+  const second=await run(ctx,".",{...job,messages:history},deltaModels,()=>{});
+  const after=getNativeDiagnostics().counters;
+  assert.equal(second.call.name,"read");
+  assert.equal(second.call.arguments.file_path,"D:\\Harness\\multitool-relay\\VALIDATION.md");
+  assert.equal(creates,1,"delta format recovery must keep the cached session");
+  assert.equal(after.fallback-before.fallback,0,"delta format recovery must not fall back to full replay");
+  assert.equal(after.full-before.full,0,"delta format recovery must not create a full run");
+  console.log("PASS exact single-bar DSML delta with two invokes recovers first call without fallback");
 }

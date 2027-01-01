@@ -241,3 +241,26 @@ assert.ok(persistentError);
 assert.equal(persistentPrompts,2);
 assert.equal(friendlyError(persistentError),"UPSTREAM_GATEWAY");
 console.log("PASS persistent gateway dispatch failure maps to UPSTREAM_GATEWAY");
+
+const multiTools=[{name:"pwsh"},{name:"read"}];
+const twoInvokes=(token,toolName,firstArg,secondArg)=>`<${token}calls>
+<${token}invoke name="${toolName}">
+<${token}parameter name="file_path" string="true">${firstArg}</${token}parameter>
+</${token}invoke>
+<${token}invoke name="${toolName}">
+<${token}parameter name="file_path" string="true">${secondArg}</${token}parameter>
+</${token}invoke>
+</${token}calls>`;
+const exactAlternate=twoInvokes("｜DSML｜","read","D:\\Harness\\multitool-relay\\VALIDATION.md","D:\\Harness\\multitool-relay\\CHANGELOG.md");
+let multiPrompts=[];
+const exactNonParallelCtx={client:{session:{
+  create:async()=>({data:{id:"exact"}}),
+  prompt:async req=>{multiPrompts.push(req.body);return {data:{parts:[{type:"text",text:exactAlternate}]}};},
+}}};
+const exactResult=await run(exactNonParallelCtx,".",{model:model41,tools:multiTools,messages},[{providerID:"deepseek",modelID:model41,variants:[]}],()=>{});
+assert.equal(exactResult.call.name,"read");
+assert.equal(exactResult.call.arguments.file_path,"D:\\Harness\\multitool-relay\\VALIDATION.md");
+assert.equal(multiPrompts.length,1,"exact single-bar envelope with one-call limit must recover first call");
+const parallelResult=await run(exactNonParallelCtx,".",{model:model41,tools:multiTools,messages,parallelToolCalls:true},[{providerID:"deepseek",modelID:model41,variants:[]}],()=>{});
+assert.deepEqual(parallelResult.calls.map(c=>c.name),["read","read"]);
+console.log("PASS exact single-bar DSML multi-invoke returns first call without parallel and full group with parallel");

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.34
+
+- Recover the first advertised tool call from an exact single-bar DSML `<｜DSML｜calls>` envelope with multiple invokes when parallel tool calls are disabled, avoiding false `UPSTREAM_TOOL_FORMAT` errors and full-history fallback.
+- Require exactly one tool call per response when parallel tool calls are disabled.
+- Align the Setup file version with the beta number (`0.1.0.34`) so update compatibility checks accept the release.
+
 ## 0.1.0-beta.33
 
 - DSH-native: one native OpenCode session per DSH conversation with delta-only continuation; native DSML/GCML tool-call prompts with JSON fallback only on format errors.

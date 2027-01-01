@@ -249,9 +249,9 @@ function decodeInlineNativeCall(input,tools,dialect,parallel,allowAlternate){
   const tag='calls';
   const open=`<${token}${tag}>`, close=`</${token}${tag}>`;
   const firstOpen=input.indexOf(open);
-  if(firstOpen===0 && input.endsWith(close) && input.indexOf(open,firstOpen+1)<0){
-    // A strict alternate envelope with surrounding prose is still a retry
-    // case, not an inline recovery.
+  if(firstOpen===0 && input.endsWith(close) && input.indexOf(open,firstOpen+1)<0 && parallel){
+    // A strict alternate envelope can be decoded as a parallel group by the caller.
+    // With parallel calls disabled, recover only the first advertised call.
     return null;
   }
   const invoke=new RegExp(String.raw`<${token}\s*invoke name="([\w-]{1,64})">([\s\S]*?)<\/${token}\s*invoke>`,"u");
@@ -639,7 +639,7 @@ function fallbackAllowed(error){
 }
 
 function toolCallInstruction(dialect,allowParallel,discovery){
-  const parallel=allowParallel?parallelInstruction:"";
+  const parallel=allowParallel?parallelInstruction:" Return exactly one tool call per response; do not batch multiple invokes or JSON call objects into one reply.";
   const common="Use the supplied tool names and their declared arguments."+parallel+discovery+" If no tool is needed, start with FINAL_ANSWER: and respond in ordinary text. Never say a tool ran unless a tool result confirms it. ";
   if(dialect==="DSML"||dialect==="GCML"){
     const open=`<｜${dialect}｜`, close=`</｜${dialect}｜`;
